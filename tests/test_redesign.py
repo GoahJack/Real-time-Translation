@@ -75,6 +75,7 @@ def test_capture_and_ocr_end_to_end(qapp, monkeypatch):
         assert p._translator.request_count == 1
         assert p.stats["skipped"] >= 1
         assert any(c.target.text() == p.buffer.last_dst() for c in o._cards)
+        o.focus_input()
         o.input.setText("帮我看看日志")
         QTest.keyClick(o.input, Qt.Key_Return)
         until(qapp, lambda: bool(o._result_text))

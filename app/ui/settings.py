@@ -43,17 +43,17 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("屏译 · 设置")
         self.setMinimumWidth(575)
         self.setStyleSheet("""
-            QDialog { background:#101c20; color:#edf5f3; }
-            QLabel,QCheckBox,QGroupBox { color:#edf5f3; }
-            QTabWidget::pane { border:1px solid #385658; border-radius:8px; background:#18292d; }
-            QTabBar::tab { background:#203336; padding:8px 16px; color:#b3c8c9; }
-            QTabBar::tab:selected { background:#315951; color:#dbffef; }
+            QDialog { background:#14192b; color:#edf2ff; }
+            QLabel,QCheckBox,QGroupBox { color:#edf2ff; }
+            QTabWidget::pane { border:1px solid #3c4769; border-radius:8px; background:#202943; }
+            QTabBar::tab { background:#252f49; padding:8px 16px; color:#b6c0e0; }
+            QTabBar::tab:selected { background:#41365f; color:#f1eaff; }
             QPushButton,QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {
-                background:#1b2d30; color:#f3faf7; border:1px solid #3c5959;
+                background:#1b2238; color:#f1f4ff; border:1px solid #455377;
                 border-radius:5px; padding:5px 7px;
             }
-            QPushButton:hover { background:#2c4e46; }
-            QComboBox QAbstractItemView { background:#18292d;color:#edf5f3; }
+            QPushButton:hover { background:#38466a; }
+            QComboBox QAbstractItemView { background:#202943;color:#edf2ff; }
         """)
         self.cfg = copy.deepcopy(cfg)
         self._ping_done.connect(self._on_ping_done)
@@ -64,7 +64,7 @@ class SettingsDialog(QDialog):
         title.setStyleSheet("font-size:20px;font-weight:700;")
         lay.addWidget(title)
         tip = QLabel("本地识别屏幕；只有文字会发往你配置的翻译服务。")
-        tip.setStyleSheet("color:#a5c2bf;padding-bottom:5px;")
+        tip.setStyleSheet("color:#aab6d3;padding-bottom:5px;")
         lay.addWidget(tip)
         tabs = QTabWidget(self)
         lay.addWidget(tabs, 1)
@@ -80,7 +80,7 @@ class SettingsDialog(QDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         self.lbl_save = QLabel("")
         self.lbl_save.setWordWrap(True)
-        self.lbl_save.setStyleSheet("color:#ffd693;")
+        self.lbl_save.setStyleSheet("color:#ffdaab;")
         lay.addWidget(self.lbl_save)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -114,7 +114,7 @@ class SettingsDialog(QDialog):
             "Key 用 Windows DPAPI 加密后保存在 config.json，不写入日志。"
         )
         tip.setWordWrap(True)
-        tip.setStyleSheet("color:#a5c2bf; font-size:12px;")
+        tip.setStyleSheet("color:#aab6d3; font-size:12px;")
         form.addRow("", tip)
         return page
 
@@ -210,7 +210,7 @@ class SettingsDialog(QDialog):
             "若捕获区域全黑，说明该窗口有硬件加速保护，请改用其它窗口。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
+        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
         box.addWidget(hint)
         box.addStretch(1)
         return page
@@ -242,7 +242,7 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cb_click)
 
         hint = QLabel("悬浮条可以直接拖动；右下角拖拽改大小。")
-        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
+        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
         form.addRow("", hint)
         return page
 
@@ -258,7 +258,7 @@ class SettingsDialog(QDialog):
         form.addRow("跳到输入框", self.ed_hk_focus)
         form.addRow("显示 / 隐藏", self.ed_hk_toggle)
         hint = QLabel("格式如 Ctrl+Alt+R。修改后需要重启程序生效。")
-        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
+        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
         form.addRow("", hint)
         return page
 

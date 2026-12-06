@@ -58,7 +58,7 @@ class RegionPicker(QWidget):
             for rect, pixmap in self._shots:
                 painter.drawPixmap(rect, pixmap)
             painter.restore()
-            pen = QPen(QColor(110, 168, 254))
+            pen = QPen(QColor(204, 190, 255))
             pen.setWidth(2)
             painter.setPen(pen)
             painter.drawRect(self._sel.adjusted(0, 0, -1, -1))
@@ -71,7 +71,7 @@ class RegionPicker(QWidget):
         painter.drawText(
             self.rect().adjusted(0, 24, 0, 0),
             Qt.AlignHCenter | Qt.AlignTop,
-            "拖动鼠标框选聊天文字区域 · Esc 取消 · 建议只框文字部分",
+            "在宿主机画面上拖住 Claude 回复正文 · Esc 取消 · 不必框住整台虚拟机",
         )
 
     # ------------------------------------------------------------------ #

@@ -44,17 +44,19 @@ def main() -> int:
 
     cfg = copy.deepcopy(DEFAULT_CONFIG)
     set_(cfg, "capture.region", [200, 200, 900, 700])
-    set_(cfg, "api.api_key_enc", "dpapi:demo")
+    set_(cfg, "api.api_key_enc", "offline-demo-not-a-real-key")
+    set_(cfg, "ui.opacity", 1.0)
     pipeline = Pipeline(cfg)
 
     overlay = Overlay(pipeline, cfg)
-    overlay.resize(560, 380)
+    overlay.resize(376, 550)
     rows = [
-        {"start": 0, "count": 1, "src": "Sure, I can help with that. What's the error?", "dst": "当然，我可以帮你。报错是什么？"},
-        {"start": 1, "count": 2, "src": "It says the module is not found.\nTry reinstalling it.", "dst": "它说找不到模块。\n试试重新安装。"},
-        {"start": 3, "count": 1, "src": "Let me check the logs first.", "dst": ""},
+        {"start": 0, "count": 1, "src": "I found why the test was failing.", "dst": "我找到测试失败的原因了。"},
+        {"start": 1, "count": 2, "src": "The module is loaded before the config is ready.", "dst": "配置还没准备好，模块就已经加载了。"},
+        {"start": 3, "count": 1, "src": "I will add a regression test.", "dst": "我会补一个回归测试。"},
     ]
     overlay._render(rows)
+    pipeline._paused = False  # demo state; do not start capture or network
     overlay._on_state("monitoring", "监听中")
     overlay.show()
     app.processEvents()
@@ -63,6 +65,13 @@ def main() -> int:
     path = OUT / "overlay_offscreen.png"
     area, mean = stats(shot, path)
     print(f"overlay {shot.width()}x{shot.height()} px={area} mean={mean:.1f} -> {path.name}")
+
+    overlay.focus_input()
+    overlay.input.setText("先修这个问题，再跑测试。")
+    set_(cfg, "ui.auto_copy", False)
+    overlay._on_input_result("Fix this first, then run the tests.", "")
+    app.processEvents()
+    stats(overlay.grab(), OUT / "overlay_reply.png")
 
     dialog = SettingsDialog(cfg)
     dialog.show()

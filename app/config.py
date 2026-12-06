@@ -45,7 +45,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "click_through": False,
         "collapsed": False,
         "pos": None,
-        "size": [620, 435],
+        "size": [376, 550],
+        "composer_open": False,
+        "rail_version": 0,
     },
     "hotkeys": {
         "region": "Ctrl+Alt+R",
