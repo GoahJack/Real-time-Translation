@@ -1,0 +1,208 @@
+"""文本归一化与增量差分（纯逻辑，无 IO，可单测）。"""
+
+from __future__ import annotations
+
+import difflib
+from dataclasses import dataclass, field
+
+_SENTENCE_END = set(".!?:;。！？：；…\"'”』）)]}】")
+_BULLET_PREFIX = ("-", "*", "•", "·", "▪", ">", "1.", "2.", "3.")
+
+
+# --------------------------------------------------------------------------- #
+# 归一化
+# --------------------------------------------------------------------------- #
+def normalize_ocr_lines(raw: list[str]) -> list[str]:
+    """清洗 OCR 原始行：去空白、合并被硬换行切断的句子、修复 - 断词。"""
+    cleaned: list[str] = []
+    for line in raw or []:
+        text = " ".join(str(line).split())
+        if not text:
+            continue
+        if len(text) == 1 and not text.isalnum():  # 纯噪声（"|" "。" 之类）
+            continue
+        cleaned.append(text)
+
+    merged: list[str] = []
+    for text in cleaned:
+        if not merged:
+            merged.append(text)
+            continue
+        prev = merged[-1]
+        starts_lower = text[:1].islower()
+        starts_cjk = _is_cjk(text[:1])
+        prev_open = prev[-1] not in _SENTENCE_END
+        prev_hyphen = prev.endswith("-") and len(prev) > 1
+
+        if prev_hyphen and starts_lower:
+            merged[-1] = prev[:-1] + text
+        elif (
+            prev_open
+            and starts_lower
+            and not text.startswith(_BULLET_PREFIX)
+            and len(text) < 140
+        ):
+            merged[-1] = prev + " " + text
+        elif prev_open and starts_cjk and prev[-1] not in _SENTENCE_END and len(text) < 40:
+            # 中英混排被切断
+            merged[-1] = prev + text
+        else:
+            merged.append(text)
+    return merged
+
+
+def _is_cjk(ch: str) -> bool:
+    return bool(ch) and "\u4e00" <= ch <= "\u9fff"
+
+
+def split_sentences(lines: list[str], max_len: int = 400) -> list[str]:
+    """把长行按句号切开，便于送翻。"""
+    out: list[str] = []
+    for line in lines:
+        if len(line) <= max_len:
+            out.append(line)
+            continue
+        buf = ""
+        for ch in line:
+            buf += ch
+            if ch in ".!?。！？" and len(buf) >= 40:
+                out.append(buf.strip())
+                buf = ""
+        if buf.strip():
+            out.append(buf.strip())
+    return out
+
+
+def chunk_lines(lines: list[str], max_chars: int = 1500) -> list[list[str]]:
+    """按字符数切块，保持行完整。"""
+    chunks: list[list[str]] = []
+    current: list[str] = []
+    size = 0
+    for line in lines:
+        if current and size + len(line) + 1 > max_chars:
+            chunks.append(current)
+            current, size = [], 0
+        current.append(line)
+        size += len(line) + 1
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+# --------------------------------------------------------------------------- #
+# 增量差分
+# --------------------------------------------------------------------------- #
+@dataclass
+class UpdatePlan:
+    """mode: none / append / tail / reset"""
+
+    mode: str
+    start: int = 0
+    lines: list[str] = field(default_factory=list)
+
+    @property
+    def needs_translation(self) -> bool:
+        return self.mode != "none" and bool(self.lines)
+
+
+def plan_update(old: list[str], new: list[str], jitter_ratio: float = 0.9) -> UpdatePlan:
+    """比较两次 OCR 的行列表，决定要翻译什么。
+
+    - 只增长 → append
+    - 末尾一两行变化（流式输出 / OCR 抖动）→ tail
+    - 中间多行变化但整体高度相似 → none（视作噪声，避免重复花钱）
+    - 否则 → reset
+    """
+    new = [ln for ln in (new or []) if ln]
+    old = [ln for ln in (old or []) if ln]
+    if not new:
+        return UpdatePlan("none")
+    if not old:
+        return UpdatePlan("reset", 0, list(new))
+
+    lim = min(len(old), len(new))
+    k = 0
+    while k < lim and old[k] == new[k]:
+        k += 1
+
+    if k == len(new) and len(old) == len(new):
+        return UpdatePlan("none")
+    if k == len(old):
+        return UpdatePlan("append", k, list(new[k:]))
+    if k == len(new):
+        return UpdatePlan("none")  # 文本变短：保留已有译文
+
+    changed_new = new[k:]
+    if len(changed_new) <= 2:
+        return UpdatePlan("tail", k, list(changed_new))
+
+    ratio = difflib.SequenceMatcher(
+        None, "\n".join(old[k:]), "\n".join(changed_new), autojunk=False
+    ).ratio()
+    if ratio >= jitter_ratio:
+        return UpdatePlan("none")
+    return UpdatePlan("reset", 0, list(new))
+
+
+# --------------------------------------------------------------------------- #
+# 译文段落缓冲区：一段 = 一次增量翻译（可能包含多行原文）
+# --------------------------------------------------------------------------- #
+class SegmentBuffer:
+    """每段记录：覆盖的原文行区间 [start, start+count)、原文、译文。
+
+    UI 直接按顺序渲染这段列表；翻译流式回来时原地更新最后一段。
+    """
+
+    def __init__(self, max_rows: int = 200) -> None:
+        self.rows: list[dict] = []
+        self.max_rows = max_rows
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def reset(self) -> None:
+        self.rows = []
+
+    def truncate_at(self, line_index: int) -> int:
+        """删掉与 line_index 相交及之后的段落，返回实际需要重翻的行号。"""
+        effective = int(line_index)
+        keep: list[dict] = []
+        for row in self.rows:
+            start, count = row["start"], row["count"]
+            if start + count <= line_index:
+                keep.append(row)
+            else:
+                effective = min(effective, start)
+        self.rows = keep
+        return effective
+
+    def add(self, start: int, lines: list[str]) -> int:
+        self.rows.append(
+            {"start": int(start), "count": len(lines), "src": "\n".join(lines), "dst": ""}
+        )
+        self._trim()
+        return len(self.rows) - 1
+
+    def set_dst(self, index: int, text: str) -> None:
+        if 0 <= index < len(self.rows):
+            self.rows[index]["dst"] = text
+
+    def append_dst(self, index: int, delta: str) -> None:
+        if 0 <= index < len(self.rows):
+            self.rows[index]["dst"] += delta
+
+    def is_empty(self) -> bool:
+        return not self.rows
+
+    def last_dst(self) -> str:
+        for row in reversed(self.rows):
+            if row.get("dst"):
+                return row["dst"]
+        return ""
+
+    def snapshot(self) -> list[dict]:
+        return [dict(r) for r in self.rows]
+
+    def _trim(self) -> None:
+        if len(self.rows) > self.max_rows:
+            self.rows = self.rows[-self.max_rows:]

@@ -1,0 +1,98 @@
+"""Pipeline 装配：中文输入框、无 Key / 无区域等分支。"""
+
+from __future__ import annotations
+
+import pytest
+from PySide6.QtCore import QEventLoop, QTimer
+
+from app.config import load, set_, set_api_key
+from app.pipeline import Pipeline
+from demo.fake_api import FakeApi
+
+
+@pytest.fixture
+def fake_api():
+    server = FakeApi(0).start()
+    yield server
+    server.stop()
+
+
+def _cfg(server: FakeApi | None = None, with_key: bool = True, with_region: bool = True) -> dict:
+    cfg = load()
+    set_(cfg, "capture.interval_ms", 500)
+    if with_region:
+        set_(cfg, "capture.region", [0, 0, 200, 120])
+    if server is not None:
+        set_(cfg, "api.base_url", server.base_url)
+        set_(cfg, "api.model", "fake-translator")
+    if with_key:
+        set_api_key(cfg, "test-key")
+    return cfg
+
+
+def test_submit_input_returns_english(qapp, fake_api):
+    pipeline = Pipeline(_cfg(fake_api))
+    results: list[tuple[str, str]] = []
+    loop = QEventLoop()
+    pipeline.input_result.connect(lambda en, err: (results.append((en, err)), loop.quit()))
+    pipeline.submit_input("请帮我看看这个报错")
+    QTimer.singleShot(15000, loop.quit)
+    loop.exec()
+    assert results, "没有收到 input_result 信号"
+    english, error = results[0]
+    assert error == ""
+    assert english.strip()
+
+
+def test_submit_input_without_key_reports_error(qapp):
+    pipeline = Pipeline(_cfg(with_key=False))
+    results: list[tuple[str, str]] = []
+    pipeline.input_result.connect(lambda en, err: results.append((en, err)))
+    pipeline.submit_input("你好")
+    assert results == [("", "尚未配置 API Key")]
+
+
+def test_submit_blank_input_is_ignored(qapp):
+    pipeline = Pipeline(_cfg(with_key=False))
+    results: list[tuple[str, str]] = []
+    pipeline.input_result.connect(lambda en, err: results.append((en, err)))
+    pipeline.submit_input("   ")
+    assert results == []
+
+
+def test_capture_preview_without_region_raises(qapp):
+    from app.capture import CaptureError
+
+    pipeline = Pipeline(_cfg(with_region=False))
+    with pytest.raises(CaptureError):
+        pipeline.capture_preview()
+
+
+def test_ping_api_ok_and_not_ok(qapp, fake_api):
+    good = Pipeline(_cfg(fake_api))
+    ok, message = good.ping_api()
+    assert ok, message
+
+    bad = Pipeline(_cfg(fake_api, with_key=False))
+    ok, message = bad.ping_api()
+    assert not ok
+    assert "Key" in message
+
+
+def test_apply_config_hot_updates_interval(qapp):
+    pipeline = Pipeline(_cfg())
+    cfg = _cfg()
+    set_(cfg, "capture.interval_ms", 1200)
+    pipeline.apply_config(cfg)
+    assert pipeline._timer.interval() == 1200
+
+def test_window_mode_with_missing_window_reports_clear_error():
+    from app.capture import CaptureError
+
+    cfg = _cfg(with_key=True, with_region=False)
+    set_(cfg, "capture.mode", "window")
+    set_(cfg, "capture.window_title", "NoSuchWindow-TT-xyzq")
+    pipe = Pipeline(cfg)
+    with pytest.raises(CaptureError, match="定位窗口失败"):
+        pipe.capture_preview()
+    pipe.deleteLater()

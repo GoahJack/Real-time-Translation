@@ -1,0 +1,111 @@
+"""全屏框选捕获区域。"""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, QRect, Qt, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
+from PySide6.QtWidgets import QWidget
+
+
+class RegionPicker(QWidget):
+    region_selected = Signal(list)  # [x, y, w, h] 物理像素
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setWindowFlags(
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, False)
+        self.setCursor(Qt.CrossCursor)
+        self.setWindowTitle("选择翻译区域")
+        self._origin: QPoint | None = None
+        self._sel = QRect()
+        self._shots: list[tuple[QRect, object]] = []
+        self._dpr = 1.0
+
+    # ------------------------------------------------------------------ #
+    def start(self) -> None:
+        union = QRect()
+        for screen in QGuiApplication.screens():
+            union = union.united(screen.geometry())
+        self.setGeometry(union)
+        self._shots = []
+        for screen in QGuiApplication.screens():
+            rect = screen.geometry().translated(-union.topLeft())
+            self._shots.append((rect, screen.grabWindow(0)))
+        self._dpr = float(QGuiApplication.primaryScreen().devicePixelRatio()) or 1.0
+        self._origin = None
+        self._sel = QRect()
+        self.showFullScreen()
+        self.setGeometry(union)
+        self.raise_()
+        self.activateWindow()
+
+    # ------------------------------------------------------------------ #
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 170))
+        for rect, pixmap in self._shots:
+            painter.drawPixmap(rect, pixmap)
+        painter.fillRect(self.rect(), QColor(0, 0, 0, 120))
+
+        if self._sel.width() > 1 and self._sel.height() > 1:
+            painter.save()
+            painter.setClipRect(self._sel, Qt.IntersectClip)
+            for rect, pixmap in self._shots:
+                painter.drawPixmap(rect, pixmap)
+            painter.restore()
+            pen = QPen(QColor(110, 168, 254))
+            pen.setWidth(2)
+            painter.setPen(pen)
+            painter.drawRect(self._sel.adjusted(0, 0, -1, -1))
+
+            label = f"{int(self._sel.width() * self._dpr)} × {int(self._sel.height() * self._dpr)} px"
+            painter.setPen(QColor(255, 255, 255))
+            painter.drawText(self._sel.adjusted(6, 6, -6, -6), Qt.AlignLeft | Qt.AlignTop, label)
+
+        painter.setPen(QColor(235, 238, 245))
+        painter.drawText(
+            self.rect().adjusted(0, 24, 0, 0),
+            Qt.AlignHCenter | Qt.AlignTop,
+            "拖动鼠标框选聊天文字区域 · Esc 取消 · 建议只框文字部分",
+        )
+
+    # ------------------------------------------------------------------ #
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        if event.button() == Qt.LeftButton:
+            self._origin = event.position().toPoint()
+            self._sel = QRect(self._origin, self._origin)
+            self.update()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        if self._origin is not None:
+            self._sel = QRect(self._origin, event.position().toPoint()).normalized()
+            self.update()
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        if self._origin is None:
+            return
+        self._origin = None
+        sel = self._sel
+        if sel.width() < 16 or sel.height() < 16:
+            self._sel = QRect()
+            self.update()
+            return
+        top_left = sel.topLeft() + self.geometry().topLeft()
+        x = int(round(top_left.x() * self._dpr))
+        y = int(round(top_left.y() * self._dpr))
+        w = int(round(sel.width() * self._dpr))
+        h = int(round(sel.height() * self._dpr))
+        self.hide()
+        self.region_selected.emit([x, y, w, h])
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802
+        if event.key() == Qt.Key_Escape:
+            self.hide()
+            return
+        super().keyPressEvent(event)
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        self._shots = []
+        super().closeEvent(event)
