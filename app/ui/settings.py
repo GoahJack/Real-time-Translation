@@ -160,7 +160,7 @@ class SettingsDialog(QDialog):
         self.sp_interval.setRange(700, 20000)
         self.sp_interval.setSingleStep(100)
         self.sp_interval.setSuffix(" ms")
-        self.sp_interval.setValue(int(get(self.cfg, "capture.interval_ms", 2500) or 2500))
+        self.sp_interval.setValue(int(get(self.cfg, "capture.interval_ms", 1000) or 1000))
         form.addRow("刷新间隔", self.sp_interval)
 
         self.sp_threshold = QDoubleSpinBox()
@@ -191,11 +191,11 @@ class SettingsDialog(QDialog):
         form.addRow("置信度下限", self.sp_score)
 
         self.sp_threads = QSpinBox()
-        self.sp_threads.setRange(0, 16)
-        self.sp_threads.setSpecialValueText("自动（吃满核心）")
+        self.sp_threads.setRange(0, 4)
+        self.sp_threads.setSpecialValueText("自动（最多 2 线程）")
         self.sp_threads.setValue(int(get(self.cfg, "ocr.threads", 2) if get(self.cfg, "ocr.threads", 2) is not None else 2))
         self.sp_threads.setToolTip(
-            "OCR 用的 CPU 线程数。2 线程最快也最省电；0 表示交给 onnxruntime 自己决定（会吃满所有核心，反而更慢）"
+            "RapidOCR 最多 4 线程；0 自动使用最多 2 线程，不能让后台 OCR 吃满所有核心。"
         )
         form.addRow("OCR 线程数", self.sp_threads)
 
@@ -205,7 +205,7 @@ class SettingsDialog(QDialog):
         btn.clicked.connect(self.preview_requested.emit)
         box.addWidget(btn)
         hint = QLabel(
-            "刷新间隔建议 2000–3000 ms；区域越小越快。\n"
+            "追求低延迟建议 1000 ms，低功耗可调到 2000–3000 ms；小字号建议只框文字。\n"
             "OCR 线程数保持 2 即可；调到 0 会占满 CPU 且识别更慢。\n"
             "若捕获区域全黑，说明该窗口有硬件加速保护，请改用其它窗口。"
         )

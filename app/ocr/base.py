@@ -42,6 +42,7 @@ def preprocess(
     scale: float = 2.0,
     enhance: bool = True,
     max_side: int = 3200,
+    max_pixels: int | None = None,
 ) -> np.ndarray:
     """灰度化 + 放大 + 对比度增强。
 
@@ -53,10 +54,12 @@ def preprocess(
     img = Image.fromarray(rgb)
     width, height = img.size
     factor = max(1.0, float(scale or 1.0))
-    if max(width, height) * factor > max_side:
-        factor = max(1.0, max_side / float(max(width, height)))
-    if factor > 1.01:
-        img = img.resize((int(width * factor), int(height * factor)), Image.LANCZOS)
+    factor = min(factor, max_side / float(max(width, height)))
+    if max_pixels is not None:
+        factor = min(factor, (max_pixels / (width * height)) ** 0.5)
+    if abs(factor - 1) > 0.01:
+        img = img.resize((max(1, int(width * factor)), max(1, int(height * factor))),
+                         Image.Resampling.LANCZOS)
     if enhance:
         img = ImageOps.autocontrast(img.convert("L"), cutoff=1).convert("RGB")
     return np.asarray(img)

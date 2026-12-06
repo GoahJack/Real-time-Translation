@@ -54,6 +54,8 @@ class Pipeline(QObject):
         self._capture_spec = None
         self._engine_cfg = None
         self._engine = None
+        self._loaded_engine_spec = None
+        self._ocr_lock = threading.Lock()
         self._engine_note = ""
         self._retry_at = 0.0
         self._auth_failed = False
@@ -202,6 +204,7 @@ class Pipeline(QObject):
         blank = 0
         try:
             while not self._stop_flag.is_set():
+                frame = None
                 self._capture_requested.wait()
                 self._capture_requested.clear()
                 with self._lock:
@@ -257,7 +260,6 @@ class Pipeline(QObject):
                 cap.close()
 
     def _work_loop(self):
-        built_spec = None
         while not self._stop_flag.is_set():
             item = self._inbox.get()
             if item is None:
@@ -271,10 +273,7 @@ class Pipeline(QObject):
                         self._last_sig = None
                         continue
                     self._set_state(STATE_WORKING, "正在识别")
-                if built_spec != engine_spec:
-                    self._engine, self._engine_note = create_engine(*engine_spec)
-                    built_spec = engine_spec
-                self._process(generation, frame)
+                self._process(generation, frame, engine_spec)
             except Cancelled:
                 continue
             except Exception as exc:
@@ -287,10 +286,21 @@ class Pipeline(QObject):
                     self.rows_updated.emit(self.buffer.snapshot())
                     self.notice.emit(str(exc))
                     self._set_state(STATE_ERROR, "请检查服务设置" if self._auth_failed else "稍后自动重试")
+            finally:
+                frame = item = None
 
-    def _process(self, generation, frame):
+    def _recognize(self, frame, engine_spec):
+        with self._ocr_lock:
+            if self._engine is None or self._loaded_engine_spec != engine_spec:
+                # Drop the old model first so replacing settings never holds two model sets.
+                self._engine = None
+                self._engine, self._engine_note = create_engine(*engine_spec)
+                self._loaded_engine_spec = engine_spec
+            return normalize_ocr_lines(self._engine.recognize(frame).lines)
+
+    def _process(self, generation, frame, engine_spec):
         t = time.perf_counter()
-        lines = normalize_ocr_lines(self._engine.recognize(frame).lines)
+        lines = self._recognize(frame, engine_spec)
         with self._lock:
             if not self._valid(generation):
                 return
@@ -383,8 +393,12 @@ class Pipeline(QObject):
             cap.close()
 
     def ocr_preview(self, frame):
-        engine, _ = create_engine(*self._engine_cfg)
-        return normalize_ocr_lines(engine.recognize(frame).lines)
+        spec = self._engine_cfg
+        if spec[0].lower() in ("windows", "win"):
+            # Keep the optional WinRT engine on the thread that creates it.
+            engine, _ = create_engine(*spec)
+            return normalize_ocr_lines(engine.recognize(frame).lines)
+        return self._recognize(frame, spec)
 
     def ping_api(self):
         try:

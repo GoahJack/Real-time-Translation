@@ -146,3 +146,40 @@ def test_default_config_limits_ocr_threads():
     from app.config import DEFAULT_CONFIG, get
 
     assert int(get(DEFAULT_CONFIG, "ocr.threads", 0)) == 2
+
+
+def test_preprocess_shrinks_large_input_to_pixel_budget():
+    frame = np.zeros((1440, 2560, 4), dtype=np.uint8)
+    image = preprocess(frame, scale=2, max_side=1280, max_pixels=790_000)
+    height, width = image.shape[:2]
+    assert width < frame.shape[1]
+    assert max(height, width) <= 1280
+    assert height * width <= 790_000
+    assert abs(width / height - 16 / 9) < .01
+
+
+def test_rapidocr_bounded_detector_and_recognizer(monkeypatch):
+    import os
+
+    from app.ocr.rapid import RapidOcrEngine
+
+    pytest.importorskip("rapidocr_onnxruntime")
+    import rapidocr_onnxruntime
+
+    class Stub:
+        def __init__(self, **options):
+            self.options = options
+            assert options["det_limit_type"] == "max"
+            assert options["rec_batch_num"] == 2
+            assert options["intra_op_num_threads"] <= min(4, os.cpu_count() or 1)
+
+        def __call__(self, frame, **options):
+            assert max(frame.shape[:2]) <= 1280
+            assert min(frame.shape[:2]) >= 32
+            assert options["use_cls"] is False
+            return [], None
+
+    monkeypatch.setattr(rapidocr_onnxruntime, "RapidOCR", Stub)
+    engine = RapidOcrEngine(threads=100)
+    assert not engine.recognize(np.zeros((12, 2560, 4), dtype=np.uint8))
+    assert RapidOcrEngine(threads=0).threads == min(2, os.cpu_count() or 1)

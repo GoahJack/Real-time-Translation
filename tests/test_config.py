@@ -14,7 +14,7 @@ from app import config as C
 def test_defaults_are_sane():
     cfg = C.load()
     assert C.get(cfg, "api.base_url").startswith("https://api.deepseek.com")
-    assert C.get(cfg, "capture.interval_ms") == 2500
+    assert C.get(cfg, "capture.interval_ms") == 1000
     assert C.get(cfg, "ocr.scale") == 2.0
     assert C.get(cfg, "ui.show_original") is True
 

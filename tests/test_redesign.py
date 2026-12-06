@@ -214,3 +214,33 @@ def test_latest_frame_waits_without_canceling_active_translation(qapp, monkeypat
     finally:
         release.set()
         p.stop()
+
+
+def test_preview_reuses_ocr_model_and_reload_releases_old(qapp, monkeypatch):
+    import weakref
+    calls = []
+    p = Pipeline(cfg())
+
+    class OCR:
+        def recognize(self, _frame):
+            return OcrResult(["Same model."])
+
+    def make(*options):
+        if calls:
+            assert calls[-1]() is None, "old model must be released before allocating a new one"
+        engine = OCR()
+        calls.append(weakref.ref(engine))
+        return engine, "test"
+
+    monkeypatch.setattr(module, "create_engine", make)
+    sample = frame_stub()
+    spec = p._engine_cfg
+    assert p._recognize(sample, spec) == ["Same model."]
+    assert p.ocr_preview(sample) == ["Same model."]
+    assert len(calls) == 1
+    updated = cfg()
+    set_(updated, "ocr.scale", 1.5)
+    p.apply_config(updated)
+    assert p.ocr_preview(sample) == ["Same model."]
+    assert len(calls) == 2
+    p.stop()

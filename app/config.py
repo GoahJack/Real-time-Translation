@@ -27,15 +27,14 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "mode": "region",
         "region": None,  # [x, y, w, h] 物理像素
         "window_title": "",
-        "interval_ms": 2500,
+        "interval_ms": 1000,
         "diff_threshold": 0.004,
     },
     "ocr": {
         "engine": "auto",
         "scale": 2.0,
         "min_score": 0.5,
-        # onnxruntime 默认吃满所有核心（本机 24 线程一次识别 113 秒 CPU），
-        # 2 线程反而更快、只用 1/10 的 CPU，见 artifacts/ocr_threads.json
+        # RapidOCR limits worker threads regardless of host core count.
         "threads": 2,
     },
     "ui": {
