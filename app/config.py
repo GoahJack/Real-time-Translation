@@ -46,7 +46,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "click_through": False,
         "collapsed": False,
         "pos": None,
-        "size": [560, 340],
+        "size": [620, 435],
     },
     "hotkeys": {
         "region": "Ctrl+Alt+R",
@@ -165,7 +165,7 @@ def _blob(data: bytes) -> tuple[_DataBlob, ctypes.Array]:
 
 
 def protect_text(text: str) -> str:
-    """用当前 Windows 用户凭据加密；失败返回空串（调用方回退明文）。"""
+    """用当前 Windows 用户凭据加密；失败返回空串，调用方拒绝保存。"""
     if not text:
         return ""
     try:
@@ -192,7 +192,7 @@ def unprotect_text(payload: str) -> str:
     if not payload:
         return ""
     if not payload.startswith(_PREFIX):
-        return payload  # 明文（旧配置或加密失败回退）
+        return payload  # 明文（兼容旧配置）
     try:
         crypt32 = ctypes.windll.crypt32
         kernel32 = ctypes.windll.kernel32
@@ -223,4 +223,6 @@ def get_api_key(cfg: dict) -> str:
 
 def set_api_key(cfg: dict, key: str) -> None:
     protected = protect_text(key)
-    set_(cfg, "api.api_key_enc", protected or key)
+    if key and not protected:
+        raise OSError("无法使用 Windows DPAPI 保存密钥。可改用环境变量，不会明文保存。")
+    set_(cfg, "api.api_key_enc", protected)

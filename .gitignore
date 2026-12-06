@@ -8,3 +8,5 @@ artifacts/
 .env*
 config.json
 *.log
+packaging/app.ico
+packaging/app_icon_preview.png

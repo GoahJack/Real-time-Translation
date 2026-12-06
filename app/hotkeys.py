@@ -8,40 +8,41 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
+kernel32 = ctypes.windll.kernel32 if user32 else None
 
 # 显式声明签名：不声明时 64 位 LPARAM/HWND 会被按 32 位 int 处理而溢出。
-kernel32.GetModuleHandleW.restype = wintypes.HANDLE
-user32.RegisterClassW.restype = ctypes.c_ushort
-user32.CreateWindowExW.argtypes = [
-    wintypes.DWORD,
-    wintypes.LPCWSTR,
-    wintypes.LPCWSTR,
-    wintypes.DWORD,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_int,
-    wintypes.HWND,
-    ctypes.c_void_p,
-    wintypes.HANDLE,
-    ctypes.c_void_p,
-]
-user32.CreateWindowExW.restype = wintypes.HWND
-user32.DefWindowProcW.argtypes = [
-    wintypes.HWND,
-    ctypes.c_uint,
-    wintypes.WPARAM,
-    wintypes.LPARAM,
-]
-user32.DefWindowProcW.restype = ctypes.c_ssize_t
-user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
-user32.RegisterHotKey.restype = wintypes.BOOL
-user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.UnregisterHotKey.restype = wintypes.BOOL
-user32.DestroyWindow.argtypes = [wintypes.HWND]
-user32.DestroyWindow.restype = wintypes.BOOL
+if user32 is not None:
+    kernel32.GetModuleHandleW.restype = wintypes.HANDLE
+    user32.RegisterClassW.restype = ctypes.c_ushort
+    user32.CreateWindowExW.argtypes = [
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.HWND,
+        ctypes.c_void_p,
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+    ]
+    user32.CreateWindowExW.restype = wintypes.HWND
+    user32.DefWindowProcW.argtypes = [
+        wintypes.HWND,
+        ctypes.c_uint,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
+    user32.DefWindowProcW.restype = ctypes.c_ssize_t
+    user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_uint, ctypes.c_uint]
+    user32.RegisterHotKey.restype = wintypes.BOOL
+    user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.UnregisterHotKey.restype = wintypes.BOOL
+    user32.DestroyWindow.argtypes = [wintypes.HWND]
+    user32.DestroyWindow.restype = wintypes.BOOL
 
 WM_HOTKEY = 0x0312
 MOD_ALT = 0x0001
@@ -51,7 +52,7 @@ MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
 
 _HWND_MESSAGE = wintypes.HWND(-3)
-_WNDPROC = ctypes.WINFUNCTYPE(
+_WNDPROC = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)(
     ctypes.c_ssize_t, wintypes.HWND, ctypes.c_uint, wintypes.WPARAM, wintypes.LPARAM
 )
 
@@ -133,6 +134,8 @@ class HotkeyManager:
 
     # ------------------------------------------------------------------ #
     def _ensure_window(self) -> bool:
+        if user32 is None:
+            return False
         if self._hwnd:
             return True
         hinst = kernel32.GetModuleHandleW(None)

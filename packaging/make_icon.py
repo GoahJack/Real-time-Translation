@@ -1,4 +1,4 @@
-"""生成 exe 图标（蓝色圆角方块 + 白色「译」字），输出 packaging/app.ico。
+"""生成 exe 图标（薄荷色圆角方块 + 深色「译」字），输出 packaging/app.ico。
 
     .venv\\Scripts\\python.exe packaging\\make_icon.py
 """
@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 OUT = HERE / "app.ico"
 PREVIEW = HERE / "app_icon_preview.png"
 
-BLUE = (47, 111, 237, 255)
+MINT = (116, 224, 182, 255)
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\msyhbd.ttc",
     r"C:\Windows\Fonts\msyh.ttc",
@@ -35,14 +35,14 @@ def render(size: int) -> Image.Image:
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
     radius = max(2, round(size * 0.22))
-    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=BLUE)
+    draw.rounded_rectangle([0, 0, size - 1, size - 1], radius=radius, fill=MINT)
 
     font = _font(max(8, round(size * 0.5)))
     draw.text(
         (size / 2, size / 2),
         "译",
         font=font,
-        fill=(255, 255, 255, 255),
+        fill=(16, 39, 34, 255),
         anchor="mm",
     )
     return image

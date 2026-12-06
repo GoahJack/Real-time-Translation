@@ -37,13 +37,6 @@ class RegionCapturer:
         self.region = normalize_region(region)
 
     def grab(self) -> np.ndarray:
-        if self._sct is None:
-            try:
-                import mss  # 延迟导入，便于无依赖环境下做纯逻辑测试
-            except ImportError as exc:
-                raise CaptureError("缺少 mss，请先运行安装脚本") from exc
-            factory = getattr(mss, "MSS", None) or mss.mss
-            self._sct = factory()
         region = self.region
         if self.provider is not None:
             try:
@@ -56,6 +49,9 @@ class RegionCapturer:
             raise CaptureError("没有可用的捕获区域")
         x, y, w, h = region
         try:
+            if self._sct is None:
+                import mss
+                self._sct = (getattr(mss, "MSS", None) or mss.mss)()
             shot = self._sct.grab({"left": x, "top": y, "width": w, "height": h})
         except Exception as exc:  # noqa: BLE001
             raise CaptureError(f"抓屏失败：{exc}") from exc
@@ -65,25 +61,24 @@ class RegionCapturer:
         return frame
 
 
+    def close(self) -> None:
+        if self._sct is not None:
+            self._sct.close()
+            self._sct = None
+
+
 def signature(frame: np.ndarray, size: int = 16) -> np.ndarray:
-    """把帧压成 size×size 灰度缩略图，用于快速比较变化。"""
-    if frame is None or frame.size == 0:
+    """C-backed area reduction without a full-resolution float array."""
+    if frame is None or not frame.size:
         return np.zeros((size, size), dtype=np.float32)
+    from PIL import Image
     h, w = frame.shape[:2]
-    if h < size or w < size:
-        return np.zeros((size, size), dtype=np.float32)
-    ys = np.linspace(0, h, size + 1).astype(int)
-    xs = np.linspace(0, w, size + 1).astype(int)
-    gray = frame[..., :3].astype(np.float32).mean(axis=2)
-    out = np.zeros((size, size), dtype=np.float32)
-    for i in range(size):
-        y0, y1 = ys[i], max(ys[i] + 1, ys[i + 1])
-        for j in range(size):
-            x0, x1 = xs[j], max(xs[j] + 1, xs[j + 1])
-            block = gray[y0:y1, x0:x1]
-            if block.size:
-                out[i, j] = float(block.mean())
-    return out
+    if frame.shape[2] == 4:
+        img = Image.frombytes("RGB", (w, h), frame.tobytes(), "raw", "BGRX")
+    else:
+        img = Image.fromarray(frame[..., 2::-1])
+    return np.asarray(img.convert("L").resize((size, size), Image.Resampling.BOX),
+                      dtype=np.float32)
 
 
 def signature_diff(a: np.ndarray, b: np.ndarray) -> float:

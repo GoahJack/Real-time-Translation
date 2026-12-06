@@ -1,4 +1,4 @@
-﻿"""设置窗口。"""
+"""设置窗口。"""
 
 from __future__ import annotations
 
@@ -40,12 +40,32 @@ class SettingsDialog(QDialog):
 
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("设置")
-        self.setMinimumWidth(520)
+        self.setWindowTitle("屏译 · 设置")
+        self.setMinimumWidth(575)
+        self.setStyleSheet("""
+            QDialog { background:#101c20; color:#edf5f3; }
+            QLabel,QCheckBox,QGroupBox { color:#edf5f3; }
+            QTabWidget::pane { border:1px solid #385658; border-radius:8px; background:#18292d; }
+            QTabBar::tab { background:#203336; padding:8px 16px; color:#b3c8c9; }
+            QTabBar::tab:selected { background:#315951; color:#dbffef; }
+            QPushButton,QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {
+                background:#1b2d30; color:#f3faf7; border:1px solid #3c5959;
+                border-radius:5px; padding:5px 7px;
+            }
+            QPushButton:hover { background:#2c4e46; }
+            QComboBox QAbstractItemView { background:#18292d;color:#edf5f3; }
+        """)
         self.cfg = copy.deepcopy(cfg)
         self._ping_done.connect(self._on_ping_done)
 
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        title = QLabel("屏译设置")
+        title.setStyleSheet("font-size:20px;font-weight:700;")
+        lay.addWidget(title)
+        tip = QLabel("本地识别屏幕；只有文字会发往你配置的翻译服务。")
+        tip.setStyleSheet("color:#a5c2bf;padding-bottom:5px;")
+        lay.addWidget(tip)
         tabs = QTabWidget(self)
         lay.addWidget(tabs, 1)
 
@@ -58,6 +78,10 @@ class SettingsDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, self)
         buttons.button(QDialogButtonBox.Save).setText("保存")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
+        self.lbl_save = QLabel("")
+        self.lbl_save.setWordWrap(True)
+        self.lbl_save.setStyleSheet("color:#ffd693;")
+        lay.addWidget(self.lbl_save)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
@@ -90,7 +114,7 @@ class SettingsDialog(QDialog):
             "Key 用 Windows DPAPI 加密后保存在 config.json，不写入日志。"
         )
         tip.setWordWrap(True)
-        tip.setStyleSheet("color:#666; font-size:12px;")
+        tip.setStyleSheet("color:#a5c2bf; font-size:12px;")
         form.addRow("", tip)
         return page
 
@@ -186,7 +210,7 @@ class SettingsDialog(QDialog):
             "若捕获区域全黑，说明该窗口有硬件加速保护，请改用其它窗口。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#666; font-size:12px;")
+        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
         box.addWidget(hint)
         box.addStretch(1)
         return page
@@ -218,7 +242,7 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cb_click)
 
         hint = QLabel("悬浮条可以直接拖动；右下角拖拽改大小。")
-        hint.setStyleSheet("color:#666; font-size:12px;")
+        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
         form.addRow("", hint)
         return page
 
@@ -234,7 +258,7 @@ class SettingsDialog(QDialog):
         form.addRow("跳到输入框", self.ed_hk_focus)
         form.addRow("显示 / 隐藏", self.ed_hk_toggle)
         hint = QLabel("格式如 Ctrl+Alt+R。修改后需要重启程序生效。")
-        hint.setStyleSheet("color:#666; font-size:12px;")
+        hint.setStyleSheet("color:#a5c2bf; font-size:12px;")
         form.addRow("", hint)
         return page
 
@@ -324,7 +348,11 @@ class SettingsDialog(QDialog):
         set_(cfg, "api.model", self.ed_model.text().strip())
         key = self.ed_key.text().strip()
         if key:
-            set_api_key(cfg, key)
+            try:
+                set_api_key(cfg, key)
+            except OSError as exc:
+                self.lbl_save.setText(str(exc))
+                return
         set_(cfg, "capture.mode", self.cb_mode.currentData() or "region")
         set_(cfg, "capture.window_title", self.cmb_window.currentText().strip())
         set_(cfg, "capture.interval_ms", int(self.sp_interval.value()))
@@ -346,8 +374,7 @@ class SettingsDialog(QDialog):
         try:
             save(cfg)
         except Exception as exc:  # noqa: BLE001
-            self.lbl_ping.setStyleSheet("color:#c0392b;")
-            self.lbl_ping.setText(f"保存失败：{exc}")
+            self.lbl_save.setText(f"保存失败：{exc}")
             return
         self.config_changed.emit(cfg)
         self.accept()

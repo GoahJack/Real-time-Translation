@@ -5,8 +5,7 @@ from __future__ import annotations
 import ctypes
 from ctypes import wintypes
 
-user32 = ctypes.windll.user32
-kernel32 = ctypes.windll.kernel32
+user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
 
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
@@ -14,10 +13,11 @@ WS_EX_LAYERED = 0x00080000
 WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_TOPMOST = 0x00000008
 
-user32.GetWindowLongPtrW.restype = ctypes.c_longlong
-user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.SetWindowLongPtrW.restype = ctypes.c_longlong
-user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_longlong]
+if user32 is not None:
+    user32.GetWindowLongPtrW.restype = ctypes.c_longlong
+    user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.SetWindowLongPtrW.restype = ctypes.c_longlong
+    user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_longlong]
 
 
 def enable_dpi_awareness() -> None:
@@ -38,6 +38,8 @@ def hwnd_of(widget) -> int:
 
 
 def set_click_through(hwnd: int, enabled: bool) -> None:
+    if user32 is None:
+        return None
     style = user32.GetWindowLongPtrW(hwnd, GWL_EXSTYLE)
     if enabled:
         style |= WS_EX_TRANSPARENT | WS_EX_LAYERED
@@ -48,6 +50,8 @@ def set_click_through(hwnd: int, enabled: bool) -> None:
 
 
 def keep_topmost(hwnd: int) -> None:
+    if user32 is None:
+        return None
     HWND_TOPMOST = -1
     SWP_NOMOVE = 0x0002
     SWP_NOSIZE = 0x0001
@@ -58,6 +62,8 @@ def keep_topmost(hwnd: int) -> None:
 
 def enum_visible_windows() -> list[tuple[int, str]]:
     """枚举有标题的可见顶层窗口，供"按窗口捕获"选择。"""
+    if user32 is None:
+        return []
     result: list[tuple[int, str]] = []
     EnumProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
@@ -79,6 +85,8 @@ def enum_visible_windows() -> list[tuple[int, str]]:
 
 
 def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
+    if user32 is None:
+        return None
     rect = wintypes.RECT()
     if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
         return None
@@ -107,3 +115,15 @@ def window_region(title: str) -> tuple[int, int, int, int]:
     if rect[2] < 40 or rect[3] < 40:
         raise LookupError(f"窗口太小或已最小化：{title}")
     return rect
+
+
+def exclude_from_capture(hwnd: int) -> bool:
+    """Exclude our own caption widget from supported Windows screen capture."""
+    if user32 is None:
+        return False
+    fn = getattr(user32, "SetWindowDisplayAffinity", None)
+    if fn is None:
+        return False
+    fn.argtypes = [wintypes.HWND, wintypes.DWORD]
+    fn.restype = wintypes.BOOL
+    return bool(fn(hwnd, 0x00000011))

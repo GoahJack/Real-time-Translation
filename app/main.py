@@ -1,4 +1,4 @@
-﻿"""程序入口：组装悬浮条、托盘、热键、流水线。"""
+"""程序入口：组装悬浮条、托盘、热键、流水线。"""
 
 from __future__ import annotations
 
@@ -70,9 +70,11 @@ class App:
 
         self._wire()
         self.overlay.show()
-        self.tray.show()
+        if self.tray.isSystemTrayAvailable():
+            self.tray.show()
 
-        self._install_hotkeys()
+        if sys.platform == "win32":
+            self._install_hotkeys()
         QTimer.singleShot(300, self._bootstrap)
 
     # ------------------------------------------------------------------ #
@@ -82,15 +84,16 @@ class App:
         self.overlay.quit_requested.connect(self.quit)
         self.overlay.preview_requested.connect(self.open_preview)
         self.picker.region_selected.connect(self.on_region_selected)
+        self.picker.selection_cancelled.connect(self._cancel_region_pick)
         self.pipeline.state_changed.connect(self._on_state)
 
     def _bootstrap(self) -> None:
-        has_region = bool(get(self.cfg, "capture.region"))
+        has_region = self.pipeline.has_source
         has_key = bool(get_api_key(self.cfg))
         if not has_region:
-            self.start_region_pick()
+            return  # first launch stays in the workspace rather than taking over the screen
         elif not has_key:
-            self.open_settings()
+            return
         else:
             self.pipeline.start()
 
@@ -113,7 +116,6 @@ class App:
 
     def _settings_closed(self, _result: int) -> None:
         self.settings_dialog = None
-        self._restart_if_ready()
 
     def _pick_from_settings(self) -> None:
         if self.settings_dialog is not None:
@@ -121,8 +123,17 @@ class App:
         self.start_region_pick()
 
     def start_region_pick(self) -> None:
+        self._resume_after_pick = not self.pipeline.paused
+        self.pipeline.set_paused(True)
         self.overlay.hide()
         QTimer.singleShot(120, self.picker.start)
+
+    def _cancel_region_pick(self) -> None:
+        self.overlay.show()
+        if self.settings_dialog is not None:
+            self.settings_dialog.show()
+        if getattr(self, "_resume_after_pick", False):
+            self.pipeline.start()
 
     def on_region_selected(self, region: list) -> None:
         set_(self.cfg, "capture.region", list(region))
@@ -140,28 +151,33 @@ class App:
         if self.settings_dialog is not None:
             self.settings_dialog.set_region(list(region))
             self.settings_dialog.show()
-        self._restart_if_ready()
+        self._restart_if_ready(start_paused=True)
 
     def on_config_changed(self, cfg: dict) -> None:
+        was_unconfigured = not (self.pipeline.has_source and get_api_key(self.cfg))
+        hotkeys_changed = cfg.get("hotkeys") != self.cfg.get("hotkeys")
         self.cfg = cfg
         self.pipeline.apply_config(cfg)
-        self.pipeline.reload_api()
+        if hotkeys_changed and sys.platform == "win32":
+            self.hotkeys.unregister_all()
+            self.hotkeys.last_errors.clear()
+            self._install_hotkeys()
         self.overlay.apply_config(cfg)
         try:
             self.overlay.set_click_through(bool(get(cfg, "ui.click_through", False)))
         except Exception:  # noqa: BLE001
             pass
-        self._restart_if_ready()
+        self._restart_if_ready(start_paused=was_unconfigured)
 
-    def _restart_if_ready(self) -> None:
-        if not get(self.cfg, "capture.region"):
+    def _restart_if_ready(self, *, start_paused: bool = False) -> None:
+        if not self.pipeline.has_source:
             return
         if not bool(get_api_key(self.cfg)):
             self.overlay.banner.setVisible(True)
             return
         self.overlay.banner.setVisible(False)
-        self.pipeline.apply_config(self.cfg)
-        self.pipeline.start()
+        if start_paused or not self.pipeline.paused:
+            self.pipeline.start()
 
     def open_preview(self) -> None:
         if self.preview_dialog is not None:
@@ -209,10 +225,7 @@ class App:
         self.overlay.btn_pause.setText("继续" if paused else "暂停")
 
     def _hotkey_focus(self) -> None:
-        self.overlay.show()
-        self.overlay.raise_()
-        self.overlay.activateWindow()
-        self.overlay.input.setFocus()
+        self.overlay.focus_input()
 
     def _hotkey_toggle(self) -> None:
         self.tray._toggle_window()

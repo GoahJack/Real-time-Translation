@@ -71,6 +71,7 @@ def test_protect_roundtrip():
     assert C.unprotect_text(protected) == text
 
 
+@pytest.mark.skipif(__import__("sys").platform != "win32", reason="Windows DPAPI")
 def test_set_api_key_stores_encrypted_form():
     cfg = C.load()
     C.set_api_key(cfg, "sk-abc")

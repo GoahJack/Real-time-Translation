@@ -64,7 +64,17 @@ def test_grab_real_screen_region():
     assert frame.shape[0] == 120 and frame.shape[1] == 240
     assert frame.shape[2] >= 3
 
-def test_capturer_uses_provider_each_grab():
+def test_capturer_uses_provider_each_grab(monkeypatch):
+    import mss
+
+    class StubMSS:
+        def grab(self, r):
+            return np.zeros((r["height"], r["width"], 4), dtype=np.uint8)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mss, "MSS", StubMSS, raising=False)
     calls = []
 
     def provider():

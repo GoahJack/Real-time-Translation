@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 
 class RegionPicker(QWidget):
+    selection_cancelled = Signal()
     region_selected = Signal(list)  # [x, y, w, h] 物理像素
 
     def __init__(self) -> None:
@@ -22,6 +23,8 @@ class RegionPicker(QWidget):
         self._sel = QRect()
         self._shots: list[tuple[QRect, object]] = []
         self._dpr = 1.0
+        self._screen = None
+        self._bounds = QRect()
 
     # ------------------------------------------------------------------ #
     def start(self) -> None:
@@ -36,7 +39,7 @@ class RegionPicker(QWidget):
         self._dpr = float(QGuiApplication.primaryScreen().devicePixelRatio()) or 1.0
         self._origin = None
         self._sel = QRect()
-        self.showFullScreen()
+        self.show()
         self.setGeometry(union)
         self.raise_()
         self.activateWindow()
@@ -75,12 +78,18 @@ class RegionPicker(QWidget):
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
             self._origin = event.position().toPoint()
+            self._screen = QGuiApplication.screenAt(event.globalPosition().toPoint())
+            if self._screen is None:
+                self._origin = None
+                return
+            self._dpr = self._screen.devicePixelRatio()
+            self._bounds = self._screen.geometry().translated(-self.geometry().topLeft())
             self._sel = QRect(self._origin, self._origin)
             self.update()
 
     def mouseMoveEvent(self, event) -> None:  # noqa: N802
         if self._origin is not None:
-            self._sel = QRect(self._origin, event.position().toPoint()).normalized()
+            self._sel = QRect(self._origin, event.position().toPoint()).normalized().intersected(self._bounds)
             self.update()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
@@ -93,16 +102,20 @@ class RegionPicker(QWidget):
             self.update()
             return
         top_left = sel.topLeft() + self.geometry().topLeft()
-        x = int(round(top_left.x() * self._dpr))
-        y = int(round(top_left.y() * self._dpr))
+        origin = self._screen.geometry().topLeft()
+        x = origin.x() + round((top_left.x() - origin.x()) * self._dpr)
+        y = origin.y() + round((top_left.y() - origin.y()) * self._dpr)
         w = int(round(sel.width() * self._dpr))
         h = int(round(sel.height() * self._dpr))
         self.hide()
+        self._shots.clear()
         self.region_selected.emit([x, y, w, h])
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key_Escape:
             self.hide()
+            self._shots.clear()
+            self.selection_cancelled.emit()
             return
         super().keyPressEvent(event)
 

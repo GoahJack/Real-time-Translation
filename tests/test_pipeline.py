@@ -26,7 +26,7 @@ def _cfg(server: FakeApi | None = None, with_key: bool = True, with_region: bool
         set_(cfg, "api.base_url", server.base_url)
         set_(cfg, "api.model", "fake-translator")
     if with_key:
-        set_api_key(cfg, "test-key")
+        set_(cfg, "api.api_key_enc", "test-key")  # legacy fixture, no secrets written
     return cfg
 
 

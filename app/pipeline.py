@@ -1,18 +1,19 @@
-"""采集 → OCR → 行级差分 → 翻译 → UI 信号的流水线。"""
+"""Bounded capture, OCR and translation; only committed translations advance the cursor."""
 
 from __future__ import annotations
 
 import queue
 import threading
 import time
+from contextlib import suppress
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .capture import CaptureError, RegionCapturer, is_black, signature, signature_diff
+from .capture import CaptureError, RegionCapturer, signature, signature_diff
 from .config import get, get_api_key
 from .ocr import create_engine
 from .textdiff import SegmentBuffer, normalize_ocr_lines, plan_update
-from .translate import ApiSettings, AuthError, Cancelled, TranslateError, Translator
+from .translate import ApiSettings, AuthError, Cancelled, PermanentError, TranslateError, Translator
 from .winutil import window_region
 
 STATE_IDLE = "idle"
@@ -23,15 +24,7 @@ STATE_ERROR = "error"
 STATE_NOKEY = "nokey"
 
 
-class _Token:
-    __slots__ = ("cancelled",)
-
-    def __init__(self) -> None:
-        self.cancelled = False
-
-
 def _threads_value(raw) -> int:
-    """0 是合法值（交给 onnxruntime 自己决定），不能被 `or` 吞掉。"""
     return 2 if raw is None else max(0, int(raw))
 
 
@@ -44,337 +37,358 @@ class Pipeline(QObject):
 
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
-        self.cfg = cfg
         self.buffer = SegmentBuffer()
-        self.stats = {
-            "frames": 0,
-            "ocr_calls": 0,
-            "translate_calls": 0,
-            "cache_hits": 0,
-            "skipped": 0,
-            "ocr_ms": 0,
-            "translate_ms": 0,
-        }
-        self._lock = threading.Lock()
-        self._inbox: queue.Queue = queue.Queue(maxsize=1)
-        self._worker: threading.Thread | None = None
+        self.stats = dict.fromkeys(("frames", "ocr_calls", "translate_calls", "cache_hits",
+                                    "skipped", "ocr_ms", "translate_ms", "capture_ms",
+                                    "replaced"), 0)
+        self._lock = threading.RLock()
+        self._inbox = queue.Queue(maxsize=1)
+        self._capture_requested = threading.Event()
         self._stop_flag = threading.Event()
-        self._token: _Token | None = None
-        self._engine = None
-        self._capturer: RegionCapturer | None = None
-        self._last_lines: list[str] = []
+        self._workers = []
+        self._generation = 0
+        self._last_lines = []
         self._last_sig = None
         self._paused = True
-        self._auth_failed = False
-        self._black_hits = 0
-        self._empty_hits = 0
         self._state = STATE_IDLE
-
+        self._capture_spec = None
+        self._engine_cfg = None
+        self._engine = None
+        self._engine_note = ""
+        self._retry_at = 0.0
+        self._auth_failed = False
+        self._input_active = False
         self._translator = Translator(self._api_settings(cfg))
         self._timer = QTimer(self)
-        self._timer.timeout.connect(self._tick)
+        self._timer.timeout.connect(self._capture_requested.set)
         self.apply_config(cfg)
 
-    # ------------------------------------------------------------------ #
-    def _api_settings(self, cfg: dict) -> ApiSettings:
+    @staticmethod
+    def _api_settings(cfg):
         settings = ApiSettings.from_config(cfg)
         settings.api_key = get_api_key(cfg)
         return settings
 
-    def apply_config(self, cfg: dict) -> None:
-        self.cfg = cfg
-        self._translator.update_settings(self._api_settings(cfg))
-        self._threshold = float(get(cfg, "capture.diff_threshold", 0.004) or 0.004)
-        self._interval = max(500, int(get(cfg, "capture.interval_ms", 2000) or 2000))
-        self._timer.setInterval(self._interval)
-
-        mode = str(get(cfg, "capture.mode", "region") or "region")
-        title = str(get(cfg, "capture.window_title", "") or "").strip()
-        capturer = None
-        if mode == "window" and title:
-            capturer = RegionCapturer(provider=lambda t=title: window_region(t))
-        else:
-            region = get(cfg, "capture.region")
-            if region:
-                try:
-                    capturer = RegionCapturer(region)
-                except CaptureError:
-                    capturer = None
-        self._capturer = capturer
-
-        engine_cfg = (
-            str(get(cfg, "ocr.engine", "auto")),
-            float(get(cfg, "ocr.scale", 2.0) or 2.0),
-            float(get(cfg, "ocr.min_score", 0.5) or 0.5),
-            _threads_value(get(cfg, "ocr.threads", 2)),
-        )
-        if engine_cfg != getattr(self, "_engine_cfg", None):
-            self._engine_cfg = engine_cfg
-            self._engine = None  # 下次识别时重建
-
-        if self._auth_failed and self._translator.has_key():
-            self._auth_failed = False
-            self.notice.emit("")
-
-    def reload_api(self) -> None:
-        self._translator.update_settings(self._api_settings(self.cfg))
-        self._auth_failed = False
-
-    # ------------------------------------------------------------------ #
     @property
-    def state(self) -> str:
+    def has_source(self):
+        return self._capture_spec is not None
+
+    @property
+    def paused(self):
+        return self._paused
+
+    @property
+    def state(self):
         return self._state
 
-    def _set_state(self, state: str, message: str = "") -> None:
+    def _set_state(self, state, message=""):
         self._state = state
         self.state_changed.emit(state, message)
 
-    def start(self) -> None:
-        if self._worker and self._worker.is_alive():
+    def _invalidate(self):
+        self._generation += 1
+        self._last_sig = None
+        self._retry_at = 0.0
+        self._offer(None)
+
+    def apply_config(self, cfg):
+        title = str(get(cfg, "capture.window_title", "") or "").strip()
+        region = get(cfg, "capture.region")
+        if get(cfg, "capture.mode") == "window":
+            source = ("window", title) if title else None
+        else:
+            source = ("region", tuple(region)) if region else None
+        engine_spec = (str(get(cfg, "ocr.engine", "auto")),
+                       float(get(cfg, "ocr.scale", 2.0)),
+                       float(get(cfg, "ocr.min_score", 0.5)),
+                       _threads_value(get(cfg, "ocr.threads", 2)))
+        api = self._api_settings(cfg)
+        with self._lock:
+            changed = (source != self._capture_spec or engine_spec != self._engine_cfg
+                       or api != self._translator.settings)
+            self.cfg = cfg
+            self._capture_spec, self._engine_cfg = source, engine_spec
+            self._threshold = float(get(cfg, "capture.diff_threshold", 0.004))
+            self._translator.update_settings(api)
+            if changed:
+                self._auth_failed = False
+                self.reset_view()
+                if not self._paused:
+                    self._capture_requested.set()
+        self._timer.setInterval(max(500, int(get(cfg, "capture.interval_ms", 2000))))
+
+    def reload_api(self):
+        self.apply_config(self.cfg)
+
+    def start(self):
+        if self._stop_flag.is_set() or not self.has_source:
             return
-        self._stop_flag.clear()
-        self._worker = threading.Thread(target=self._worker_loop, name="tt-pipeline", daemon=True)
-        self._worker.start()
+        if not self._translator.has_key():
+            self._set_state(STATE_NOKEY, "请配置翻译服务")
+            return
+        if self._auth_failed:
+            self.notice.emit("请在设置中检查 API Key，或修改服务地址、模型后重试。")
+            return
+        if not self._workers:
+            for name, target in (("capture", self._capture_loop), ("translation", self._work_loop)):
+                worker = threading.Thread(target=target, name=f"tt-{name}", daemon=True)
+                self._workers.append(worker)
+                worker.start()
+        if not self._paused:
+            return
         self._paused = False
         self._timer.start()
-        self._set_state(STATE_MONITORING, "监听中")
+        self._set_state(STATE_MONITORING, "等待屏幕变化")
+        self._capture_requested.set()
 
-    def stop(self) -> None:
+    def stop(self):
+        with self._lock:
+            if self._stop_flag.is_set():
+                return
+            self._stop_flag.set()
+            self._paused = True
+            self._invalidate()
+            self._set_state(STATE_IDLE, "已停止")
         self._timer.stop()
-        self._stop_flag.set()
-        try:
-            self._inbox.put_nowait(None)
-        except queue.Full:
-            pass
-        if self._worker and self._worker.is_alive():
-            self._worker.join(timeout=2.0)
-        self._worker = None
-        self._set_state(STATE_IDLE, "已停止")
+        self._capture_requested.set()
+        # The HTTP worker may still be waiting on a read timeout; stale callbacks
+        # are gated by the generation and must never touch destroyed Qt objects.
+        for worker in self._workers:
+            worker.join(timeout=0.15)
 
-    def set_paused(self, paused: bool) -> None:
-        self._paused = paused
+    def set_paused(self, paused):
         if paused:
             self._timer.stop()
-            self._set_state(STATE_PAUSED, "已暂停")
-        elif self._capturer is not None:
-            self._timer.start()
-            self._set_state(STATE_MONITORING, "监听中")
+            with self._lock:
+                self._paused = True
+                self._invalidate()
+                self.rows_updated.emit(self.buffer.snapshot())
+                self._set_state(STATE_PAUSED, "捕获已暂停")
+        else:
+            self.start()
 
-    def toggle_pause(self) -> bool:
+    def toggle_pause(self):
         self.set_paused(not self._paused)
         return self._paused
 
-    @property
-    def paused(self) -> bool:
-        return self._paused
-
-    def reset_view(self) -> None:
+    def reset_view(self):
         with self._lock:
+            self._invalidate()
             self.buffer.reset()
             self._last_lines = []
-        self._last_sig = None
-        self._empty_hits = 0
-        self.rows_updated.emit([])
+            self.rows_updated.emit([])
 
-    # ------------------------------------------------------------------ #
-    def _tick(self) -> None:
-        if self._paused or self._capturer is None:
-            return
-        if not self._translator.has_key():
-            self._timer.stop()
-            self._set_state(STATE_NOKEY, "未配置 API Key")
-            return
+    def _valid(self, generation):
+        return generation == self._generation and not self._paused and not self._stop_flag.is_set()
+
+    def _offer(self, item):
+        with suppress(queue.Empty):
+            self._inbox.get_nowait()
+        self._inbox.put_nowait(item)
+
+    @staticmethod
+    def _make_capturer(spec):
+        if spec is None:
+            raise CaptureError("尚未选择捕获来源")
+        mode, value = spec
+        if mode == "window":
+            return RegionCapturer(provider=lambda: window_region(value))
+        return RegionCapturer(value)
+
+    def _capture_loop(self):
+        cap = None
+        bound_spec = None
+        message = ""
+        blank = 0
         try:
-            frame = self._capturer.grab()
-        except CaptureError as exc:
-            self.notice.emit(f"⚠ 抓屏失败：{exc}")
-            return
-        self.stats["frames"] += 1
+            while not self._stop_flag.is_set():
+                self._capture_requested.wait()
+                self._capture_requested.clear()
+                with self._lock:
+                    generation, spec = self._generation, self._capture_spec
+                    if not self._valid(generation) or self._auth_failed or not spec:
+                        continue
+                    if time.monotonic() < self._retry_at:
+                        continue
+                try:
+                    if bound_spec != spec:
+                        if cap is not None:
+                            cap.close()
+                        cap = self._make_capturer(spec)
+                        bound_spec, blank, message = spec, 0, ""
+                    t = time.perf_counter()
+                    frame = cap.grab()
+                    sig = signature(frame)
+                    ms = round((time.perf_counter() - t) * 1000)
+                except Exception as exc:
+                    info = f"抓屏失败：{exc}"
+                    with self._lock:
+                        if self._valid(generation) and message != info:
+                            self.notice.emit(info)
+                    message = info
+                    continue
+                with self._lock:
+                    if not self._valid(generation):
+                        continue
+                    self.stats["frames"] += 1
+                    self.stats["capture_ms"] = ms
+                    if float(sig.std()) < 0.6:
+                        blank += 1
+                        self.stats["skipped"] += 1
+                        if blank == 3:
+                            message = "捕获区没有可识别的画面。请检查区域或窗口是否被遮挡。"
+                            self.notice.emit(message)
+                        continue
+                    if message:
+                        self.notice.emit("")
+                        message = ""
+                    blank = 0
+                    distance = signature_diff(sig, self._last_sig)
+                    local_change = (float(abs(sig - self._last_sig).max()) / 255
+                                    if self._last_sig is not None else 1)
+                    if distance <= self._threshold and local_change <= max(0.04, self._threshold * 10):
+                        self.stats["skipped"] += 1
+                        continue
+                    self._last_sig = sig
+                    self.stats["replaced"] += int(self._inbox.full())
+                    self._offer((generation, frame, self._engine_cfg))
+        finally:
+            if cap is not None:
+                cap.close()
 
-        if is_black(frame):
-            self._black_hits += 1
-            if self._black_hits in (3, 20):
-                self.notice.emit(
-                    "⚠ 捕获区域全黑：该窗口可能有硬件加速保护，试试「捕获自检」或改用其它区域"
-                )
-            return
-        self._black_hits = 0
-
-        sig = signature(frame)
-        if self._last_sig is not None and signature_diff(sig, self._last_sig) < self._threshold:
-            self.stats["skipped"] += 1
-            return
-        self._last_sig = sig
-        self._push_frame(frame)
-
-    def _push_frame(self, frame) -> None:
-        if self._token is not None:
-            self._token.cancelled = True
-        token = _Token()
-        self._token = token
-        try:
-            self._inbox.put_nowait((frame, token))
-        except queue.Full:
-            try:
-                self._inbox.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self._inbox.put_nowait((frame, token))
-            except queue.Full:
-                pass
-
-    # ------------------------------------------------------------------ #
-    def _worker_loop(self) -> None:
+    def _work_loop(self):
+        built_spec = None
         while not self._stop_flag.is_set():
-            try:
-                item = self._inbox.get(timeout=0.4)
-            except queue.Empty:
-                continue
+            item = self._inbox.get()
             if item is None:
-                break
-            frame, token = item
-            if token.cancelled:
                 continue
+            generation, frame, engine_spec = item
             try:
-                self._process(frame, token)
+                with self._lock:
+                    if not self._valid(generation) or self._auth_failed:
+                        continue
+                    if time.monotonic() < self._retry_at:
+                        self._last_sig = None
+                        continue
+                    self._set_state(STATE_WORKING, "正在识别")
+                if built_spec != engine_spec:
+                    self._engine, self._engine_note = create_engine(*engine_spec)
+                    built_spec = engine_spec
+                self._process(generation, frame)
             except Cancelled:
-                self._set_state(STATE_MONITORING, "监听中")
-            except AuthError as exc:
-                self._auth_failed = True
-                self.notice.emit(f"⚠ {exc} — 请点「设置」填写 API Key")
-                self._set_state(STATE_ERROR, "鉴权失败")
-            except TranslateError as exc:
-                self.notice.emit(f"⚠ 翻译失败：{exc}")
-                self._set_state(STATE_MONITORING, "监听中")
-            except Exception as exc:  # noqa: BLE001
-                self.notice.emit(f"⚠ 处理出错：{exc}")
-                self._set_state(STATE_ERROR, str(exc))
+                continue
+            except Exception as exc:
+                with self._lock:
+                    if not self._valid(generation):
+                        continue
+                    self._auth_failed = isinstance(exc, (AuthError, PermanentError))
+                    self._last_sig = None  # unchanged failed frame may be retried
+                    self._retry_at = time.monotonic() + 3
+                    self.rows_updated.emit(self.buffer.snapshot())
+                    self.notice.emit(str(exc))
+                    self._set_state(STATE_ERROR, "请检查服务设置" if self._auth_failed else "稍后自动重试")
 
-    def _ensure_engine(self):
-        if self._engine is None:
-            kind, scale, min_score, threads = self._engine_cfg
-            self._emit_state(STATE_WORKING, "加载 OCR…")
-            self._engine, note = create_engine(kind, scale, min_score, threads)
-            self._engine_note = note
-        return self._engine
-
-    def _emit_state(self, state: str, message: str = "") -> None:
-        self._set_state(state, message)
-
-    def _emit_rows(self) -> None:
+    def _process(self, generation, frame):
+        t = time.perf_counter()
+        lines = normalize_ocr_lines(self._engine.recognize(frame).lines)
         with self._lock:
-            snapshot = self.buffer.snapshot()
-        self.rows_updated.emit(snapshot)
-
-    def _process(self, frame, token: _Token) -> None:
-        self._set_state(STATE_WORKING, "识别中…")
-        engine = self._ensure_engine()
-        t0 = time.perf_counter()
-        result = engine.recognize(frame)
-        self.stats["ocr_calls"] += 1
-        self.stats["ocr_ms"] = int((time.perf_counter() - t0) * 1000)
-
-        lines = normalize_ocr_lines(result.lines)
-        if token.cancelled:
-            raise Cancelled()
-
-        if not lines:
-            self._empty_hits += 1
-            if self._empty_hits == 3:
-                self.notice.emit("⚠ 没识别到文字：区域可能选偏了，点「选择区域」重选")
-            self._set_state(STATE_MONITORING, "监听中")
-            self._emit_stats()
-            return
-        self._empty_hits = 0
-
-        plan = plan_update(self._last_lines, lines)
-        if plan.mode == "none":
-            self._set_state(STATE_MONITORING, "监听中")
-            self._emit_stats()
-            return
-
-        with self._lock:
-            if plan.mode == "reset":
-                self.buffer.reset()
-                start = 0
-            else:
-                start = plan.start
-                if plan.mode == "tail":
-                    start = self.buffer.truncate_at(plan.start)
-            new_lines = lines[start:]
-            if not new_lines:
-                self._last_lines = lines
-                self._set_state(STATE_MONITORING, "监听中")
+            if not self._valid(generation):
                 return
-            idx = self.buffer.add(start, new_lines)
-            self._last_lines = lines
-        self._emit_rows()
+            self.stats["ocr_calls"] += 1
+            self.stats["ocr_ms"] = round((time.perf_counter() - t) * 1000)
+            plan = plan_update(self._last_lines, lines)
+            if plan.mode == "none":
+                self._idle()
+                return
+            staged = SegmentBuffer(self.buffer.max_rows)
+            staged.rows = self.buffer.snapshot()
+            start = plan.start
+            if plan.mode == "reset":
+                staged.reset()
+                start = 0
+            elif plan.mode == "tail":
+                start = staged.truncate_at(plan.start)
+            idx = staged.add(start, lines[start:])
+            self.rows_updated.emit(staged.snapshot())
+            self._set_state(STATE_WORKING, "正在翻译")
+        last_emit = 0.0
 
-        text = "\n".join(new_lines)
-        self._set_state(STATE_WORKING, "翻译中…")
-        t1 = time.perf_counter()
-        last_emit = [0.0]
-
-        def on_delta(delta: str) -> None:
+        def delta(text):
+            nonlocal last_emit
             with self._lock:
-                self.buffer.append_dst(idx, delta)
-            now = time.perf_counter()
-            if now - last_emit[0] > 0.08:
-                last_emit[0] = now
-                self._emit_rows()
+                if not self._valid(generation):
+                    return
+                staged.append_dst(idx, text)
+                now = time.monotonic()
+                if now - last_emit >= 0.08:
+                    last_emit = now
+                    self.rows_updated.emit(staged.snapshot())
 
-        translated = self._translator.translate(
-            text, "en2zh", on_delta=on_delta, should_cancel=lambda: token.cancelled
-        )
-        self.stats["translate_calls"] += 1
-        self.stats["translate_ms"] = int((time.perf_counter() - t1) * 1000)
-        self.stats["cache_hits"] = self._translator.cache_hits
+        t = time.perf_counter()
+        out = self._translator.translate("\n".join(lines[start:]), "en2zh", on_delta=delta,
+                                         should_cancel=lambda: not self._valid(generation))
+        if not out.strip():
+            raise TranslateError("服务返回空译文")
         with self._lock:
-            self.buffer.set_dst(idx, translated)
-        self._emit_rows()
-        self._set_state(STATE_MONITORING, "监听中")
-        self._emit_stats()
+            if not self._valid(generation):
+                return
+            staged.set_dst(idx, out)
+            self.buffer = staged
+            self._last_lines = lines
+            self.stats["translate_calls"] += 1
+            self.stats["translate_ms"] = round((time.perf_counter() - t) * 1000)
+            self.notice.emit("")
+            self.rows_updated.emit(staged.snapshot())
+            self._idle()
 
-    def _emit_stats(self) -> None:
-        payload = dict(self.stats)
-        payload["requests"] = self._translator.request_count
-        payload["rows"] = len(self.buffer)
-        payload["engine"] = getattr(self, "_engine_note", "")
-        self.stats_changed.emit(payload)
+    def _idle(self):
+        self._set_state(STATE_MONITORING, "等待屏幕变化")
+        self.stats["cache_hits"] = self._translator.cache_hits
+        self.stats_changed.emit({**self.stats, "requests": self._translator.request_count,
+                                 "rows": len(self.buffer), "engine": self._engine_note})
 
-    # ------------------------------------------------------------------ #
-    def submit_input(self, text: str) -> None:
+    def submit_input(self, text):
         text = (text or "").strip()
         if not text:
             return
         if not self._translator.has_key():
             self.input_result.emit("", "尚未配置 API Key")
             return
+        with self._lock:
+            if self._input_active or self._stop_flag.is_set():
+                return
+            self._input_active = True
 
-        def run() -> None:
+        def run():
+            output, error = "", ""
             try:
-                out = self._translator.translate(text, "zh2en")
-                self.input_result.emit(out, "")
-            except Exception as exc:  # noqa: BLE001
-                self.input_result.emit("", str(exc))
+                output = self._translator.translate(text, "zh2en",
+                                                   should_cancel=self._stop_flag.is_set)
+                if not output.strip():
+                    error = "服务返回空译文"
+            except Exception as exc:
+                error = str(exc)
+            with self._lock:
+                self._input_active = False
+                if not self._stop_flag.is_set():
+                    self.input_result.emit(output, error)
 
-        threading.Thread(target=run, name="tt-input", daemon=True).start()
+        threading.Thread(target=run, name="tt-compose", daemon=True).start()
 
     def capture_preview(self):
-        if self._capturer is None:
-            raise CaptureError("尚未选择区域")
-        return self._capturer.grab()
+        cap = self._make_capturer(self._capture_spec)
+        try:
+            return cap.grab()
+        finally:
+            cap.close()
 
-    def ocr_preview(self, frame) -> list[str]:
-        engine = self._ensure_engine()
+    def ocr_preview(self, frame):
+        engine, _ = create_engine(*self._engine_cfg)
         return normalize_ocr_lines(engine.recognize(frame).lines)
 
-    def ping_api(self) -> tuple[bool, str]:
+    def ping_api(self):
         try:
             cost = self._translator.ping()
             return True, f"连接正常（{cost * 1000:.0f} ms）"
-        except AuthError as exc:
-            return False, str(exc)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return False, str(exc)

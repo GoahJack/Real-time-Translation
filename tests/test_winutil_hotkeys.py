@@ -11,7 +11,7 @@ import pytest
 from app.hotkeys import HotkeyManager, format_spec, parse_spec
 from app.winutil import enum_visible_windows, hwnd_of, window_rect
 
-user32 = ctypes.windll.user32
+user32 = ctypes.windll.user32 if hasattr(ctypes, "windll") else None
 WM_HOTKEY = 0x0312
 
 
@@ -69,6 +69,7 @@ def _pump(ms: int, until=None) -> None:
             time.sleep(0.02)
 
 
+@pytest.mark.skipif(user32 is None, reason="requires Windows desktop")
 def test_register_hotkey_and_receive_it():
     fired: list[int] = []
     manager = HotkeyManager()
@@ -97,6 +98,7 @@ def test_register_invalid_spec_reports_error():
 # --------------------------------------------------------------------------- #
 # 窗口工具
 # --------------------------------------------------------------------------- #
+@pytest.mark.skipif(user32 is None, reason="requires Windows desktop")
 def test_enum_visible_windows_finds_self(qapp):
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QWidget
@@ -122,6 +124,7 @@ def test_enum_visible_windows_finds_self(qapp):
     finally:
         window.close()
 
+@pytest.mark.skipif(user32 is None, reason="requires Windows desktop")
 def test_find_window_and_region(qapp):
     from PySide6.QtWidgets import QWidget
 

@@ -1,82 +1,90 @@
-"""置顶悬浮条主窗口。"""
+"""Compact, always-on-top workspace for reading and composing translations."""
 
 from __future__ import annotations
 
-import html
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication, QMouseEvent
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSizeGrip, QVBoxLayout, QWidget)
 
-from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QTextCursor
-from PySide6.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QSizeGrip,
-    QTextBrowser,
-    QVBoxLayout,
-    QWidget,
-)
+from ..config import get, get_api_key, save_partial, set_
+from ..pipeline import STATE_ERROR, STATE_IDLE, STATE_MONITORING, STATE_NOKEY, STATE_PAUSED, STATE_WORKING
+from ..winutil import exclude_from_capture, hwnd_of, set_click_through
 
-from ..config import get, get_api_key
-from ..pipeline import (
-    STATE_ERROR,
-    STATE_IDLE,
-    STATE_MONITORING,
-    STATE_NOKEY,
-    STATE_PAUSED,
-    STATE_WORKING,
-    Pipeline,
-)
-from ..winutil import hwnd_of, keep_topmost, set_click_through
-
-_STATE_TEXT = {
-    STATE_IDLE: ("已停止", "#8b919b"),
-    STATE_MONITORING: ("监听中", "#4ade80"),
-    STATE_WORKING: ("处理中", "#facc15"),
-    STATE_PAUSED: ("已暂停", "#8b919b"),
-    STATE_ERROR: ("出错", "#f87171"),
-    STATE_NOKEY: ("缺 Key", "#f87171"),
+STATE = {
+    STATE_IDLE: ("待开始", "#a9b9c7"),
+    STATE_MONITORING: ("正在监听", "#76e3b8"),
+    STATE_WORKING: ("处理中", "#ffd686"),
+    STATE_PAUSED: ("已暂停", "#b0c0ce"),
+    STATE_ERROR: ("需要关注", "#ffad9d"),
+    STATE_NOKEY: ("待连接", "#ffd686"),
 }
 
-_STYLE = """
-QFrame#card {
-    background: rgba(17, 19, 24, 240);
-    border: 1px solid rgba(255, 255, 255, 30);
-    border-radius: 12px;
-}
-QLabel#title { color: #e8eaed; font-weight: 600; }
-QLabel#status { color: #9aa0a6; font-size: 12px; }
-QLabel#notice { color: #fbbf24; font-size: 12px; }
-QPushButton#mini {
-    color: #c6cbd4; background: rgba(255,255,255,16);
-    border: none; border-radius: 6px; padding: 3px 8px; font-size: 12px;
-}
-QPushButton#mini:hover { background: rgba(255,255,255,42); }
-QPushButton#mini:pressed { background: rgba(255,255,255,64); }
-QPushButton#primary {
-    color: #0b1220; background: #6ea8fe; border: none;
-    border-radius: 7px; padding: 5px 12px; font-weight: 600;
-}
-QPushButton#primary:hover { background: #8ab8ff; }
-QPushButton#banner {
-    color: #ffd7a1; background: rgba(251,191,36,26);
-    border: 1px solid rgba(251,191,36,90); border-radius: 7px; padding: 4px 8px;
-}
-QTextBrowser#body { background: transparent; border: none; color: #e8eaed; }
-QTextBrowser#result { background: rgba(110,168,254,18); border: 1px solid rgba(110,168,254,70);
-    border-radius: 7px; color: #dbe7ff; padding: 2px; }
-QLineEdit#input {
-    background: rgba(255,255,255,18); border: 1px solid rgba(255,255,255,40);
-    border-radius: 8px; padding: 6px 9px; color: #ffffff;
-    selection-background-color: #3b5bdb;
-}
-QLineEdit#input:focus { border-color: rgba(110,168,254,200); }
-QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
-QScrollBar::handle:vertical { background: rgba(255,255,255,45); border-radius: 4px; min-height: 24px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+STYLE = """
+QWidget { color:#edf5f3; font-family:'Microsoft YaHei UI','Noto Sans CJK SC','Segoe UI'; font-size:13px; }
+QFrame#shell { background:#101c20; border:1px solid #334c4c; border-radius:17px; }
+QFrame#composer { background:#15282b; border:1px solid #2b4446; border-radius:11px; }
+QFrame#segment { background:#18292d; border-left:3px solid #4b8b79; border-radius:7px; }
+QLabel#brand { font-size:19px; font-weight:700; }
+QLabel#mark { background:#74e0b6; color:#102722; border-radius:9px; font-size:17px; font-weight:700; }
+QLabel#eyebrow { color:#91b1b4; font-size:11px; font-weight:650; letter-spacing:1px; }
+QLabel#muted { color:#a8bec3; font-size:11px; }
+QLabel#source { color:#bed0d4; font-size:12px; }
+QLabel#target { color:#f4faf6; }
+QLabel#notice { color:#ffd693; }
+QLabel#result { color:#b7ffe1; }
+QPushButton { background:#213639; border:1px solid #3a5356; border-radius:7px; padding:6px 9px; }
+QPushButton:hover { background:#2b494b; }
+QPushButton:focus, QLineEdit:focus { border:1px solid #76e3b8; }
+QPushButton:disabled { color:#8da2a4; background:#243334; }
+QPushButton#primary { background:#82e9c1; color:#102823; font-weight:700; border:1px solid #82e9c1; }
+QPushButton#primary:disabled { background:#334e46; color:#a3bab0; border-color:#334e46; }
+QPushButton#banner { color:#ffe3ac; text-align:left; background:#322c20; border-color:#665739; }
+QLineEdit { background:#0c171a; border:1px solid #365152; padding:8px 10px; border-radius:7px;
+ selection-background-color:#326857; }
+QScrollArea, QWidget#feed { background:transparent; border:0; }
+QScrollBar:vertical { background:transparent; width:7px; }
+QScrollBar::handle:vertical { background:#4a686b; border-radius:3px; min-height:22px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+QMenu { background:#1b2d30; border:1px solid #496166; padding:4px; }
+QMenu::item { padding:7px 18px; }
+QMenu::item:selected { background:#35544d; }
 """
+
+
+def label(text="", name="", *, wrap=False, selectable=False):
+    widget = QLabel(text)
+    widget.setObjectName(name)
+    widget.setTextFormat(Qt.PlainText)
+    widget.setWordWrap(wrap)
+    if selectable:
+        widget.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
+    return widget
+
+
+class SegmentCard(QFrame):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("segment")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(13, 8, 12, 9)
+        lay.setSpacing(4)
+        self.source = label(name="source", wrap=True, selectable=True)
+        self.target = label(name="target", wrap=True, selectable=True)
+        lay.addWidget(self.source)
+        lay.addWidget(self.target)
+        self.value = None
+
+    def set_row(self, row, show_original, font_size):
+        src, dst = row.get("src", ""), row.get("dst", "")
+        value = (src, dst, show_original, font_size)
+        if self.value == value:
+            return
+        self.value = value
+        self.source.setText(src)
+        self.source.setVisible(bool(src) and show_original)
+        self.target.setStyleSheet(f"font-size:{font_size}px;" + ("" if dst else "color:#94b4ad;"))
+        self.target.setText(dst or "正在生成译文…")
 
 
 class Overlay(QWidget):
@@ -85,330 +93,311 @@ class Overlay(QWidget):
     preview_requested = Signal()
     quit_requested = Signal()
 
-    def __init__(self, pipeline: Pipeline, cfg: dict) -> None:
+    def __init__(self, pipeline, cfg):
         super().__init__()
-        self.cfg = cfg
-        self.pipeline = pipeline
-        self._drag_origin: QPoint | None = None
+        self.cfg, self.pipeline = cfg, pipeline
+        self._drag_origin = None
         self._collapsed = False
-        self._last_state = STATE_IDLE
-        self._notice = ""
+        self._expanded_size = [620, 435]
+        self._rows = []
+        self._cards = []
+        self._result_text = ""
+        self._key_present = bool(get_api_key(cfg))
+        self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowTitle("屏译 · Timely Translation")
+        self.setStyleSheet(STYLE)
 
-        self.setWindowFlags(
-            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setWindowTitle("屏幕实时翻译")
-        self.setMinimumSize(420, 220)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        shell = QFrame()
+        shell.setObjectName("shell")
+        outer.addWidget(shell)
+        root = QVBoxLayout(shell)
+        root.setContentsMargins(15, 12, 15, 11)
+        root.setSpacing(9)
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        card = QFrame(self)
-        card.setObjectName("card")
-        root.addWidget(card)
-
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(12, 9, 10, 9)
-        lay.setSpacing(7)
-
-        # ---------------- header ----------------
         header = QHBoxLayout()
-        header.setSpacing(6)
-        self.dot = QLabel("●")
-        self.dot.setStyleSheet("color:#8b919b; font-size:11px;")
-        title = QLabel("实时翻译")
-        title.setObjectName("title")
-        self.status = QLabel("已停止")
-        self.status.setObjectName("status")
-        header.addWidget(self.dot)
-        header.addWidget(title)
+        mark = label("译", "mark")
+        mark.setAlignment(Qt.AlignCenter)
+        mark.setFixedSize(31, 31)
+        header.addWidget(mark)
+        header.addWidget(label("屏译", "brand"))
+        self.status = label("●  待开始", "muted")
         header.addWidget(self.status)
-        header.addStretch(1)
+        header.addStretch()
+        self.btn_region = self._button("选择区域", self.region_requested.emit)
+        self.btn_pause = self._button("开始", self._toggle_pause)
+        self.btn_settings = self._button("设置", self.settings_requested.emit)
+        self.btn_collapse = self._button("收起", self._toggle_collapse)
+        self.btn_close = self._button("×", self._on_close)
+        self.btn_close.setAccessibleName("退出屏译")
+        for b in (self.btn_region, self.btn_pause, self.btn_settings, self.btn_collapse, self.btn_close):
+            header.addWidget(b)
+        root.addLayout(header)
 
-        self.btn_region = QPushButton("区域")
-        self.btn_settings = QPushButton("设置")
-        self.btn_pause = QPushButton("暂停")
-        self.btn_collapse = QPushButton("收起")
-        self.btn_close = QPushButton("×")
-        for btn in (self.btn_region, self.btn_settings, self.btn_pause,
-                    self.btn_collapse, self.btn_close):
-            btn.setObjectName("mini")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFocusPolicy(Qt.NoFocus)
-            header.addWidget(btn)
-        lay.addLayout(header)
+        self.content = QWidget()
+        body = QVBoxLayout(self.content)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(8)
+        root.addWidget(self.content, 1)
 
-        # ---------------- banner ----------------
-        self.banner = QPushButton("未配置 API Key — 点此填写")
-        self.banner.setObjectName("banner")
-        self.banner.setCursor(Qt.PointingHandCursor)
-        self.banner.setVisible(False)
-        lay.addWidget(self.banner)
+        self.banner = self._button("连接翻译服务 ›", self.settings_requested.emit, "banner")
+        body.addWidget(self.banner)
 
-        # ---------------- body ----------------
-        self.body = QTextBrowser()
-        self.body.setObjectName("body")
-        self.body.setOpenExternalLinks(False)
-        self.body.setFrameShape(QFrame.NoFrame)
-        lay.addWidget(self.body, 1)
+        streambar = QHBoxLayout()
+        streambar.addWidget(label("屏幕字幕   EN → 中", "eyebrow"))
+        streambar.addStretch()
+        self.telemetry = label("本地 OCR  ·  仅上传识别后的文字", "muted")
+        streambar.addWidget(self.telemetry)
+        body.addLayout(streambar)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        feed = QWidget()
+        feed.setObjectName("feed")
+        self.stream = QVBoxLayout(feed)
+        self.stream.setContentsMargins(0, 0, 4, 0)
+        self.stream.setSpacing(7)
+        self.empty = label("让英文出现在这里\n\n先选择屏幕区域，或在设置中跟随一个窗口。"
+                           "\n滚动和新增内容会自动更新字幕。", "source", wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.stream.addWidget(self.empty)
+        self.stream.addStretch()
+        self.scroll.setWidget(feed)
+        body.addWidget(self.scroll, 1)
 
-        # ---------------- zh -> en ----------------
-        self.input_row = QHBoxLayout()
-        self.input_row.setSpacing(6)
+        composer = QFrame()
+        composer.setObjectName("composer")
+        lay = QVBoxLayout(composer)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(5)
+        lay.addWidget(label("回译工作台   中 → EN", "eyebrow"))
+        entry = QHBoxLayout()
         self.input = QLineEdit()
-        self.input.setObjectName("input")
-        self.input.setPlaceholderText("输入中文，回车译成英文…")
-        self.btn_translate = QPushButton("译")
-        self.btn_translate.setObjectName("primary")
-        self.btn_translate.setCursor(Qt.PointingHandCursor)
-        self.btn_translate.setFocusPolicy(Qt.NoFocus)
-        self.btn_translate.setFixedWidth(46)
-        self.input_row.addWidget(self.input, 1)
-        self.input_row.addWidget(self.btn_translate)
-        lay.addLayout(self.input_row)
-
-        self.result_row = QWidget()
-        rlay = QVBoxLayout(self.result_row)
-        rlay.setContentsMargins(0, 0, 0, 0)
-        rlay.setSpacing(4)
-        self.result = QTextBrowser()
-        self.result.setObjectName("result")
-        self.result.setMaximumHeight(96)
-        self.result.setFrameShape(QFrame.NoFrame)
-        rbar = QHBoxLayout()
-        rbar.setSpacing(6)
-        rbar.addStretch(1)
-        self.btn_copy = QPushButton("复制")
-        self.btn_copy.setObjectName("mini")
-        self.btn_copy.setCursor(Qt.PointingHandCursor)
-        self.btn_copy.setFocusPolicy(Qt.NoFocus)
-        self.btn_hide_result = QPushButton("关闭")
-        self.btn_hide_result.setObjectName("mini")
-        self.btn_hide_result.setCursor(Qt.PointingHandCursor)
-        self.btn_hide_result.setFocusPolicy(Qt.NoFocus)
-        rbar.addWidget(self.btn_copy)
-        rbar.addWidget(self.btn_hide_result)
-        rlay.addWidget(self.result)
-        rlay.addLayout(rbar)
-        self.result_row.setVisible(False)
-        lay.addWidget(self.result_row)
-
-        # ---------------- footer ----------------
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        self.notice_label = QLabel("")
-        self.notice_label.setObjectName("notice")
-        self.notice_label.setWordWrap(False)
-        footer.addWidget(self.notice_label, 1)
-        grip = QSizeGrip(card)
-        grip.setFixedSize(14, 14)
-        footer.addWidget(grip, 0, Qt.AlignRight | Qt.AlignBottom)
-        lay.addLayout(footer)
-
-        # ---------------- wiring ----------------
-        self.btn_settings.clicked.connect(self.settings_requested.emit)
-        self.banner.clicked.connect(self.settings_requested.emit)
-        self.btn_region.clicked.connect(self.region_requested.emit)
-        self.btn_pause.clicked.connect(self._toggle_pause)
-        self.btn_collapse.clicked.connect(self._toggle_collapse)
-        self.btn_close.clicked.connect(self._on_close)
-        self.btn_translate.clicked.connect(self._do_translate)
+        self.input.setAccessibleName("输入要翻译成英文的中文")
+        self.input.setPlaceholderText("输入中文，按 Enter 翻成英文")
+        self.btn_translate = self._button("翻译", self._do_translate, "primary")
         self.input.returnPressed.connect(self._do_translate)
-        self.btn_copy.clicked.connect(self._copy_result)
-        self.btn_hide_result.clicked.connect(lambda: self.result_row.setVisible(False))
+        entry.addWidget(self.input, 1)
+        entry.addWidget(self.btn_translate)
+        lay.addLayout(entry)
+        self.result_row = QWidget()
+        result_layout = QHBoxLayout(self.result_row)
+        result_layout.setContentsMargins(0, 0, 0, 0)
+        self.result = label(name="result", wrap=True, selectable=True)
+        self.btn_copy = self._button("复制", self._copy_result)
+        result_layout.addWidget(self.result, 1)
+        result_layout.addWidget(self.btn_copy)
+        result_layout.addWidget(self._button("收起", self._hide_result))
+        lay.addWidget(self.result_row)
+        self.result_row.hide()
+        body.addWidget(composer)
 
-        self.pipeline.state_changed.connect(self._on_state)
-        self.pipeline.rows_updated.connect(self._render)
-        self.pipeline.notice.connect(self._on_notice)
-        self.pipeline.input_result.connect(self._on_input_result)
-        self.pipeline.stats_changed.connect(self._on_stats)
+        footer = QHBoxLayout()
+        self.notice_label = label("", "notice", wrap=True)
+        self.notice_label.hide()
+        footer.addWidget(self.notice_label, 1)
+        footer.addStretch(1)
+        more = QPushButton("工具")
+        menu = QMenu(more)
+        menu.addAction("捕获自检", self.preview_requested.emit)
+        menu.addAction("复制最新译文", self._copy_latest)
+        menu.addAction("清空字幕", self.pipeline.reset_view)
+        more.setMenu(menu)
+        more.setFixedWidth(75)
+        footer.addWidget(more)
+        footer.addWidget(QSizeGrip(shell))
+        body.addLayout(footer)
 
-        self._top_timer = QTimer(self)
-        self._top_timer.timeout.connect(self._reassert_topmost)
-        self._top_timer.start(3000)
-
+        pipeline.state_changed.connect(self._on_state)
+        pipeline.rows_updated.connect(self._render)
+        pipeline.notice.connect(self._on_notice)
+        pipeline.input_result.connect(self._on_input_result)
+        pipeline.stats_changed.connect(self._on_stats)
         self.apply_config(cfg)
         self._restore_geometry()
 
-    # ------------------------------------------------------------------ #
-    def apply_config(self, cfg: dict) -> None:
+    def _button(self, text, handler, name=""):
+        button = QPushButton(text)
+        button.setObjectName(name)
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(handler)
+        return button
+
+    def apply_config(self, cfg):
         self.cfg = cfg
-        self.setStyleSheet(_STYLE + f"QTextBrowser#body {{ font-size: {int(get(cfg, 'ui.font_size', 16) or 16)}px; }}")
-        try:
-            self.setWindowOpacity(float(get(cfg, "ui.opacity", 0.92) or 0.92))
-        except Exception:  # noqa: BLE001
-            self.setWindowOpacity(0.92)
-        if get(cfg, "ui.collapsed"):
-            self._set_collapsed(True)
-        has_region = bool(get(cfg, "capture.region"))
-        self.btn_region.setText("区域" if has_region else "选区域")
-        self._refresh_banner()
-        self._render([] if not hasattr(self, "_rows") else self._rows)
+        self._key_present = bool(get_api_key(cfg))
+        self.banner.setVisible(not self._key_present)
+        self.setWindowOpacity(max(0.45, min(1.0, float(get(cfg, "ui.opacity", 0.94)))))
+        self.btn_region.setText("重选区域" if self.pipeline.has_source else "选择区域")
+        self._render(self._rows)
 
-    def _refresh_banner(self) -> None:
-        need_key = not bool(get_api_key(self.cfg))
-        self.banner.setVisible(need_key)
-        self.banner.setText("未配置 API Key — 点此填写（也可用环境变量 DEEPSEEK_API_KEY）")
-
-    # ------------------------------------------------------------------ #
-    def _restore_geometry(self) -> None:
+    def _restore_geometry(self):
+        size = get(self.cfg, "ui.size") or [620, 435]
+        self._expanded_size = [max(500, int(size[0])), max(340, int(size[1]))]
+        self.resize(*self._expanded_size)
+        self._set_collapsed(bool(get(self.cfg, "ui.collapsed", False)))
         pos = get(self.cfg, "ui.pos")
-        size = get(self.cfg, "ui.size") or [560, 340]
-        try:
-            w, h = int(size[0]), int(size[1])
-        except Exception:  # noqa: BLE001
-            w, h = 560, 340
-        self.resize(max(420, w), max(220, h))
         if pos and len(pos) == 2:
             p = QPoint(int(pos[0]), int(pos[1]))
-            for screen in QGuiApplication.screens():
-                if screen.availableGeometry().contains(p):
-                    self.move(p)
-                    return
+            if any(screen.availableGeometry().contains(p) for screen in QGuiApplication.screens()):
+                self.move(p)
+                return
         screen = QGuiApplication.primaryScreen()
         if screen:
             geo = screen.availableGeometry()
-            self.move(geo.right() - self.width() - 24, geo.top() + 24)
+            self.move(max(geo.x(), geo.right() - self.width() - 22), geo.top() + 28)
 
-    def _save_geometry(self) -> None:
-        from ..config import save_partial, set_
-
+    def _save_geometry(self):
+        if not self._collapsed:
+            self._expanded_size = [self.width(), self.height()]
         set_(self.cfg, "ui.pos", [self.x(), self.y()])
-        set_(self.cfg, "ui.size", [self.width(), self.height()])
+        set_(self.cfg, "ui.size", self._expanded_size)
         set_(self.cfg, "ui.collapsed", self._collapsed)
         try:
-            # 只写回 ui.*：磁盘上可能已经有更新的 api/capture 配置，不能被内存旧副本覆盖
             save_partial(self.cfg, "ui.pos", "ui.size", "ui.collapsed")
-        except Exception:  # noqa: BLE001
+        except OSError:
             pass
 
-    # ------------------------------------------------------------------ #
-    def _on_state(self, state: str, message: str) -> None:
-        self._last_state = state
-        text, color = _STATE_TEXT.get(state, (state, "#9aa0a6"))
-        if message and state in (STATE_WORKING, STATE_ERROR):
-            text = f"{text} · {message}"
-        self.dot.setStyleSheet(f"color:{color}; font-size:11px;")
-        self.status.setText(text)
-        self._refresh_banner()
-        self.btn_pause.setText("继续" if state == STATE_PAUSED else "暂停")
+    def _on_state(self, state, message):
+        text, color = STATE.get(state, (state, "#a9b9c7"))
+        if state == STATE_WORKING and message:
+            text = message
+        self.status.setText("●  " + text)
+        self.status.setStyleSheet(f"color:{color};font-weight:600;")
+        self.btn_pause.setText("继续" if self.pipeline.paused else "暂停")
+        self.btn_pause.setToolTip(message or text)
 
-    def _on_notice(self, text: str) -> None:
-        self._notice = text or ""
-        self.notice_label.setText(self._notice[:90])
+    def _on_notice(self, message):
+        self.notice_label.setText(message[:400])
+        self.notice_label.setVisible(bool(message))
 
-    def _on_stats(self, stats: dict) -> None:
-        pass
+    def _on_stats(self, stats):
+        self.telemetry.setText(f"OCR {stats['ocr_ms']} ms  ·  译 {stats['translate_ms']} ms")
+        self.telemetry.setToolTip(f"抓屏 {stats.get('capture_ms', 0)} ms；"
+                                  f"跳过 {stats['skipped']} 帧；缓存命中 {stats['cache_hits']}")
 
-    def _on_input_result(self, english: str, error: str) -> None:
-        self.btn_translate.setEnabled(True)
-        if error:
-            self.result.setPlainText(f"翻译失败：{error}")
-        else:
-            self.result.setPlainText(english)
-            if get(self.cfg, "ui.auto_copy", True):
-                QApplication.clipboard().setText(english)
-        self.result_row.setVisible(True)
-
-    # ------------------------------------------------------------------ #
-    def _render(self, rows: list) -> None:
+    def _render(self, rows):
         self._rows = rows
-        show_src = bool(get(self.cfg, "ui.show_original", True))
-        parts: list[str] = []
-        for row in rows:
-            dst = (row.get("dst") or "").strip()
-            if show_src and row.get("src"):
-                src = html.escape(str(row["src"])).replace("\n", "<br>")
-                parts.append(f'<div style="color:#8f96a3;font-size:11px;margin-top:2px">{src}</div>')
-            if dst:
-                body = html.escape(dst).replace("\n", "<br>")
-                parts.append(f'<div style="margin-bottom:8px">{body}</div>')
-            else:
-                parts.append('<div style="color:#6b7280;margin-bottom:8px">…</div>')
-        if not parts:
-            hint = (
-                "点「选区域」框住聊天窗口的文字区域，之后会自动翻译新增内容。<br>"
-                "下方输入框可以把中文翻成英文。"
-            )
-            parts.append(f'<div style="color:#8f96a3">{hint}</div>')
-        sb = self.body.verticalScrollBar()
-        at_bottom = sb.value() >= sb.maximum() - 4
-        self.body.setHtml("".join(parts))
-        if at_bottom:
-            sb.setValue(sb.maximum())
-
-    def _toggle_pause(self) -> None:
-        paused = self.pipeline.toggle_pause()
-        self.btn_pause.setText("继续" if paused else "暂停")
-
-    def _toggle_collapse(self) -> None:
-        self._set_collapsed(not self._collapsed)
-
-    def _set_collapsed(self, collapsed: bool) -> None:
-        self._collapsed = collapsed
-        self.body.setVisible(not collapsed)
-        self.input.setVisible(not collapsed)
-        self.btn_translate.setVisible(not collapsed)
-        self.result_row.setVisible(False if collapsed else self.result_row.isVisible())
-        self.notice_label.setVisible(not collapsed)
-        self.btn_collapse.setText("展开" if collapsed else "收起")
-        if collapsed:
-            self.resize(max(self.width(), 380), 52)
+        visible = rows[-80:]
+        sb = self.scroll.verticalScrollBar()
+        follow = sb.value() >= sb.maximum() - 8
+        previous = sb.value()
+        self.empty.setVisible(not visible)
+        while len(self._cards) > len(visible):
+            card = self._cards.pop()
+            self.stream.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        while len(self._cards) < len(visible):
+            card = SegmentCard()
+            self.stream.insertWidget(self.stream.count() - 1, card)
+            self._cards.append(card)
+        size = max(12, min(32, int(get(self.cfg, "ui.font_size", 16))))
+        for card, row in zip(self._cards, visible):
+            card.set_row(row, bool(get(self.cfg, "ui.show_original", True)), size)
+        if follow:
+            QTimer.singleShot(0, self.scroll, lambda: sb.setValue(sb.maximum()))
         else:
-            size = get(self.cfg, "ui.size") or [560, 340]
-            self.resize(max(420, int(size[0])), max(220, int(size[1])))
+            sb.setValue(previous)
 
-    def _do_translate(self) -> None:
+    def _toggle_pause(self):
+        if self.pipeline.paused and not self.pipeline.has_source:
+            self.region_requested.emit()
+        elif self.pipeline.paused and not self._key_present:
+            self.settings_requested.emit()
+        else:
+            self.pipeline.toggle_pause()
+
+    def _set_collapsed(self, collapsed):
+        if collapsed and not self._collapsed:
+            self._expanded_size = [max(500, self.width()), max(340, self.height())]
+        self._collapsed = collapsed
+        self.content.setVisible(not collapsed)
+        self.btn_collapse.setText("展开" if collapsed else "收起")
+        self.setMinimumSize(490, 56 if collapsed else 340)
+        self.resize(self._expanded_size[0], 57 if collapsed else self._expanded_size[1])
+
+    def _toggle_collapse(self):
+        self._set_collapsed(not self._collapsed)
+        self._save_geometry()
+
+    def focus_input(self):
+        self.show()
+        if self._collapsed:
+            self._set_collapsed(False)
+        self.raise_()
+        self.activateWindow()
+        self.input.setFocus()
+
+    def _do_translate(self):
         text = self.input.text().strip()
-        if not text:
+        if not text or not self.btn_translate.isEnabled():
             return
+        self._result_text = ""
+        self.btn_copy.setEnabled(False)
         self.btn_translate.setEnabled(False)
-        self.result.setPlainText("翻译中…")
-        self.result_row.setVisible(True)
+        self.result.setText("正在翻译…")
+        self.result_row.show()
         self.pipeline.submit_input(text)
 
-    def _copy_result(self) -> None:
-        text = self.result.toPlainText().strip()
-        if text:
-            QApplication.clipboard().setText(text)
-            self.btn_copy.setText("已复制")
-            QTimer.singleShot(1200, lambda: self.btn_copy.setText("复制"))
+    def _on_input_result(self, english, error):
+        self.btn_translate.setEnabled(True)
+        self._result_text = "" if error else english
+        self.result.setText(f"翻译失败：{error}" if error else english)
+        self.btn_copy.setEnabled(bool(self._result_text))
+        if self._result_text and get(self.cfg, "ui.auto_copy", True):
+            QApplication.clipboard().setText(self._result_text)
+        self.result_row.show()
 
-    def _on_close(self) -> None:
+    def _hide_result(self):
+        self.result_row.hide()
+
+    def _copy_result(self):
+        if self._result_text:
+            QApplication.clipboard().setText(self._result_text)
+            self.btn_copy.setText("已复制")
+            QTimer.singleShot(1200, self, lambda: self.btn_copy.setText("复制"))
+
+    def _copy_latest(self):
+        for row in reversed(self._rows):
+            if row.get("dst"):
+                QApplication.clipboard().setText(row["dst"])
+                return
+
+    def set_click_through(self, enabled):
+        set_click_through(hwnd_of(self), enabled)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        exclude_from_capture(hwnd_of(self))
+        self.set_click_through(bool(get(self.cfg, "ui.click_through", False)))
+
+    def _on_close(self):
         self._save_geometry()
         self.quit_requested.emit()
 
-    def closeEvent(self, event) -> None:  # noqa: N802
+    def closeEvent(self, event):
         self._save_geometry()
         super().closeEvent(event)
 
-    def _reassert_topmost(self) -> None:
-        if not self.isVisible():
-            return
-        keep_topmost(hwnd_of(self))
-
-    # ------------------------------------------------------------------ #
-    def set_click_through(self, enabled: bool) -> None:
-        set_click_through(hwnd_of(self), enabled)
-
-    # -- 拖动 --------------------------------------------------------- #
-    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
-        if event.button() == Qt.LeftButton and event.position().y() <= 44:
+    def mousePressEvent(self, event: QMouseEvent):
+        if event.button() == Qt.LeftButton and event.position().y() < 48:
             self._drag_origin = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
-            return
-        super().mousePressEvent(event)
+        else:
+            super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mouseMoveEvent(self, event: QMouseEvent):
         if self._drag_origin is not None and event.buttons() & Qt.LeftButton:
             self.move(event.globalPosition().toPoint() - self._drag_origin)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
+        else:
+            super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+    def mouseReleaseEvent(self, event: QMouseEvent):
         if self._drag_origin is not None:
             self._drag_origin = None
             self._save_geometry()
-            return
-        super().mouseReleaseEvent(event)
+        else:
+            super().mouseReleaseEvent(event)
