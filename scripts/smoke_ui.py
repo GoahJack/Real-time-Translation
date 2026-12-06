@@ -66,6 +66,25 @@ def main() -> int:
     area, mean = stats(shot, path)
     print(f"overlay {shot.width()}x{shot.height()} px={area} mean={mean:.1f} -> {path.name}")
 
+    overlay._render([
+        {"src": "The issue is in the startup order. The module reads the configuration before the project settings are loaded, so the first run uses defaults. Later runs can appear to work because the settings are already cached.",
+         "dst": "问题出在启动顺序：模块在项目设置加载前就读取了配置，所以第一次运行会使用默认值。之后看起来又恢复正常，是因为设置已经被缓存。"},
+        {"src": "I’ll move the configuration read into the startup function. This keeps imports free of side effects and leaves the command-line interface unchanged. Then I’ll add a test that starts with an empty cache.",
+         "dst": "我会把读取配置的步骤移到启动函数里。这样导入模块时不会产生副作用，命令行用法也不变。然后补一个从空缓存启动的测试。"},
+        {"src": "To verify the fix, run python -m pytest -q. Check that the first run uses the project settings, and that an explicit command-line flag still takes precedence.",
+         "dst": "可以运行 python -m pytest -q 验证。确认第一次运行就用上项目设置，同时检查显式传入的命令行参数仍然优先。"},
+    ])
+    overlay.btn_reader.click()
+    app.processEvents()
+    wide = overlay.grab()
+    warea, wmean = stats(wide, OUT / "overlay_reader.png")
+    reader_ok = wide.width() > shot.width() and warea > area and wmean > 5
+    print(f"reader {wide.width()}x{wide.height()} px={warea} mean={wmean:.1f}")
+    overlay.btn_reader.click()
+    overlay._render(rows)
+    app.processEvents()
+    reader_ok = reader_ok and overlay.size() == shot.size()
+
     overlay.focus_input()
     overlay.input.setText("先修这个问题，再跑测试。")
     set_(cfg, "ui.auto_copy", False)
@@ -92,7 +111,7 @@ def main() -> int:
     else:
         carea, cmean = 1, 255.0
 
-    ok = area > 0 and mean > 5 and darea > 0 and dmean > 5 and carea > 0 and cmean > 5
+    ok = area > 0 and mean > 5 and darea > 0 and dmean > 5 and carea > 0 and cmean > 5 and reader_ok
     print("SMOKE", "PASS" if ok else "FAIL")
 
     # 显式按顺序销毁：否则解释器退出时才析构，偶发 0xC0000005 / 快速失败。

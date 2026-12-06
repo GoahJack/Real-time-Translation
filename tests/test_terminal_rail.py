@@ -103,3 +103,63 @@ def test_capture_actions_and_rail_dock(qapp):
     finally:
         o.close()
         p.stop()
+
+
+def test_wide_reader_preserves_rows_and_returns_to_original_rail(qapp):
+    p, o = rail(qapp)
+    try:
+        p.set_paused(True)
+        rows = [dict(src="An English paragraph. " * 10, dst="这是一段较长的中文译文。" * 12)
+                for _ in range(14)]
+        o._render(rows)
+        sb = o.scroll.verticalScrollBar()
+        for _ in range(20):
+            QTest.qWait(20)
+            if 0 < o._cards[3].y() < sb.maximum():
+                break
+        sb.setValue(o._cards[3].y() + 25)
+        o._user_scrolled(sb.value())
+        card, _ = o._reading_anchor()
+        assert card is o._cards[3] and not o._follow
+        original = o.geometry()
+
+        QTest.mouseClick(o.btn_reader, Qt.LeftButton)
+        QTest.qWait(100)
+        assert o.width() > original.width()
+        assert o.btn_reader.text() == "返回窄栏"
+        assert o.screen().availableGeometry().contains(o.geometry())
+        assert o._reading_anchor()[0] is card and o.btn_latest.isVisible()
+        o._render(rows + [dict(src="New", dst="新的译文")])
+        QTest.qWait(100)
+        assert o._reading_anchor()[0] is card
+        o._save_geometry()
+        assert get(load(), "ui.size") == [original.width(), original.height()]
+        assert get(load(), "ui.pos") == [original.x(), original.y()]
+
+        QTest.keyClick(o.btn_reader, Qt.Key_Escape)
+        QTest.qWait(100)
+        assert o.geometry() == original and o.btn_reader.text() == "宽版阅读"
+        assert o._reading_anchor()[0] is card and not o._follow
+        assert o._cards[-1].target.text() == "新的译文"
+        assert p.paused and p._translator.request_count == 0
+    finally:
+        o.close()
+        p.stop()
+
+
+def test_reader_keeps_follow_mode_and_can_collapse_to_control_bar(qapp):
+    p, o = rail(qapp)
+    try:
+        o._render([dict(src=f"Line {i}", dst=f"第 {i} 行中文译文") for i in range(25)])
+        QTest.mouseClick(o.btn_reader, Qt.LeftButton)
+        QTest.qWait(100)
+        sb = o.scroll.verticalScrollBar()
+        assert o._follow and sb.maximum() > 0 and sb.value() == sb.maximum()
+        o._toggle_collapse()
+        assert o._rail_geometry is None and not o.content.isVisible()
+        assert o.height() < 75
+        o._toggle_collapse()
+        assert (o.width(), o.height()) == DEFAULT_SIZE
+    finally:
+        o.close()
+        p.stop()

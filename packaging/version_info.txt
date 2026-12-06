@@ -1,7 +1,7 @@
 ﻿VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(0, 2, 2, 0),
-    prodvers=(0, 2, 2, 0),
+    filevers=(0, 2, 3, 0),
+    prodvers=(0, 2, 3, 0),
     mask=0x3F,
     flags=0x0,
     OS=0x40004,
@@ -17,11 +17,11 @@
           [
             StringStruct('CompanyName', 'Timely Translation'),
             StringStruct('FileDescription', 'Timely Translation - screen translator'),
-            StringStruct('FileVersion', '0.2.2'),
+            StringStruct('FileVersion', '0.2.3'),
             StringStruct('InternalName', 'TimelyTranslation'),
             StringStruct('OriginalFilename', 'TimelyTranslation.exe'),
             StringStruct('ProductName', 'Timely Translation'),
-            StringStruct('ProductVersion', '0.2.2'),
+            StringStruct('ProductVersion', '0.2.3'),
           ],
         )
       ]

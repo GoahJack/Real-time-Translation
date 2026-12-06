@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication, QMouseEvent
+from PySide6.QtGui import QGuiApplication, QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit,
     QPushButton, QScrollArea, QSizeGrip, QVBoxLayout, QWidget,
@@ -17,6 +17,7 @@ from ..winutil import exclude_from_capture, hwnd_of, set_click_through
 
 MIN_WIDTH, MIN_HEIGHT, BAR_HEIGHT = 332, 350, 54
 DEFAULT_SIZE = (376, 550)
+READER_SIZE = (780, 730)
 STATE = {
     STATE_IDLE: ("待开始", "#a6b3d0"),
     STATE_MONITORING: ("监听中", "#8de0c1"),
@@ -114,6 +115,8 @@ class Overlay(QWidget):
         self._drag_origin = None
         self._collapsed = False
         self._expanded_size = list(DEFAULT_SIZE)
+        self._rail_geometry = None
+        self._reader_revision = 0
         self._rows = []
         self._cards = []
         self._result_text = ""
@@ -189,7 +192,8 @@ class Overlay(QWidget):
 
         streambar = QHBoxLayout()
         streambar.setSpacing(5)
-        streambar.addWidget(label("读回复  ·  EN → 中", "eyebrow"))
+        self.feed_title = label("读回复  ·  EN → 中", "eyebrow")
+        streambar.addWidget(self.feed_title)
         streambar.addStretch()
         self.btn_language = self._button("双语", self._toggle_original, "toggle")
         self.btn_language.setCheckable(True)
@@ -223,9 +227,16 @@ class Overlay(QWidget):
         self.copy_subtitle.setEnabled(False)
         self.btn_compose = self._button("写英文回复", self._toggle_composer, "toggle")
         self.btn_compose.setCheckable(True)
+        self.btn_reader = self._button("宽版阅读", self._toggle_reader, "toggle")
+        self.btn_reader.setCheckable(True)
+        self.btn_reader.setToolTip("展开现有字幕，阅读长回复")
+        self._reader_escape = QShortcut(QKeySequence("Escape"), self)
+        self._reader_escape.setEnabled(False)
+        self._reader_escape.activated.connect(self._toggle_reader)
         panelrow.addWidget(self.btn_compose)
         panelrow.addStretch()
         panelrow.addWidget(self.copy_subtitle)
+        panelrow.addWidget(self.btn_reader)
         body.addLayout(panelrow)
 
         self.composer = QFrame(objectName="composer")
@@ -333,6 +344,8 @@ class Overlay(QWidget):
         )
 
     def dock(self, side, *, persist=True):
+        if self._rail_geometry is not None:
+            self._toggle_reader()
         screen = QGuiApplication.screenAt(self.frameGeometry().center()) or QGuiApplication.primaryScreen()
         if screen is None:
             return
@@ -345,9 +358,10 @@ class Overlay(QWidget):
             self._save_geometry()
 
     def _save_geometry(self):
+        geometry = self._rail_geometry if self._rail_geometry is not None else self.geometry()
         if not self._collapsed:
-            self._expanded_size = [self.width(), self.height()]
-        set_(self.cfg, "ui.pos", [self.x(), self.y()])
+            self._expanded_size = [geometry.width(), geometry.height()]
+        set_(self.cfg, "ui.pos", [geometry.x(), geometry.y()])
         set_(self.cfg, "ui.size", self._expanded_size)
         set_(self.cfg, "ui.collapsed", self._collapsed)
         set_(self.cfg, "ui.rail_version", 1)
@@ -425,6 +439,50 @@ class Overlay(QWidget):
         self.btn_latest.hide()
         self._queue_tail()
 
+    def _reading_anchor(self):
+        """Identify the top visible card even when its text wraps at a new width."""
+        top = self.scroll.verticalScrollBar().value()
+        for card in self._cards:
+            if card.y() + card.height() > top:
+                return card, max(0, top - card.y()) / max(1, card.height())
+        return None
+
+    def _restore_reading_anchor(self, revision, anchor):
+        if revision != self._reader_revision:
+            return
+        if self._follow:
+            self._queue_tail()
+        elif anchor is not None and anchor[0] in self._cards:
+            card, fraction = anchor
+            self.scroll.verticalScrollBar().setValue(card.y() + round(fraction * card.height()))
+
+    def _toggle_reader(self):
+        opening = self._rail_geometry is None
+        if opening and self._collapsed:
+            return
+        anchor = None if self._follow else self._reading_anchor()
+        if opening:
+            rail = self.geometry()
+            self._rail_geometry = rail
+            screen = self.screen() or QGuiApplication.primaryScreen()
+            if screen is not None:
+                area = screen.availableGeometry()
+                width = min(max(rail.width(), READER_SIZE[0]), area.width())
+                height = min(max(rail.height(), READER_SIZE[1]), area.height())
+                self.resize(width, height)
+                self._move_inside(area, QPoint(rail.center().x() - width // 2, rail.y()))
+        else:
+            rail, self._rail_geometry = self._rail_geometry, None
+            self.setGeometry(rail)
+        self.btn_reader.setChecked(opening)
+        self.btn_reader.setText("返回窄栏" if opening else "宽版阅读")
+        self.btn_reader.setToolTip("返回原来的字幕栏（Esc）" if opening else "展开现有字幕，阅读长回复")
+        self.feed_title.setText("阅读长回复  ·  EN → 中" if opening else "读回复  ·  EN → 中")
+        self._reader_escape.setEnabled(opening)
+        self._reader_revision += 1
+        revision = self._reader_revision
+        QTimer.singleShot(0, self, lambda: self._restore_reading_anchor(revision, anchor))
+
     def _render(self, rows):
         self._rows = rows
         visible = rows[-80:]
@@ -466,6 +524,8 @@ class Overlay(QWidget):
             self.pipeline.toggle_pause()
 
     def _set_collapsed(self, collapsed):
+        if collapsed and self._rail_geometry is not None:
+            self._toggle_reader()
         if collapsed and not self._collapsed:
             self._expanded_size = [max(MIN_WIDTH, self.width()), max(MIN_HEIGHT, self.height())]
         self._collapsed = collapsed
@@ -546,6 +606,8 @@ class Overlay(QWidget):
         self.set_click_through(bool(get(self.cfg, "ui.click_through", False)))
 
     def _on_close(self):
+        if self._rail_geometry is not None:
+            self._toggle_reader()
         self._save_geometry()
         if sys.platform == "win32":
             self.hide()
