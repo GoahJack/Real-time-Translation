@@ -23,6 +23,7 @@ STATE_WORKING = "working"
 STATE_PAUSED = "paused"
 STATE_ERROR = "error"
 STATE_NOKEY = "nokey"
+SCROLLBACK_ROWS = 48
 
 
 def _threads_value(raw) -> int:
@@ -39,6 +40,9 @@ class Pipeline(QObject):
     def __init__(self, cfg: dict, parent=None) -> None:
         super().__init__(parent)
         self.buffer = SegmentBuffer()
+        # Viewport diff offsets are local to the current screen. Past screens
+        # belong to scrollback, not to the buffer used for incremental diffs.
+        self._scrollback: list[dict] = []
         self.stats = dict.fromkeys(("frames", "ocr_calls", "translate_calls", "cache_hits",
                                     "skipped", "ocr_ms", "translate_ms", "capture_ms",
                                     "replaced"), 0)
@@ -165,7 +169,7 @@ class Pipeline(QObject):
             with self._lock:
                 self._paused = True
                 self._invalidate()
-                self.rows_updated.emit(self.buffer.snapshot())
+                self.rows_updated.emit(self._display_snapshot())
                 self._set_state(STATE_PAUSED, "捕获已暂停")
         else:
             self.start()
@@ -178,8 +182,25 @@ class Pipeline(QObject):
         with self._lock:
             self._invalidate()
             self.buffer.reset()
+            self._scrollback.clear()
             self._last_lines = []
             self.rows_updated.emit([])
+
+    def _display_snapshot(self):
+        return [dict(row) for row in self._scrollback] + self.buffer.snapshot()
+
+    def _remember_previous_view(self, replacement: SegmentBuffer) -> None:
+        # OCR can revisit a previous viewport as the terminal scrolls. Keep
+        # the newest copy of exact repeated batches; don't guess partial matches.
+        already_visible = {row["src"] for row in replacement.rows}
+        history = []
+        for row in reversed(self._scrollback + self.buffer.rows):
+            if row["src"] not in already_visible and row.get("dst"):
+                history.append(row)
+                already_visible.add(row["src"])
+                if len(history) == SCROLLBACK_ROWS:
+                    break
+        self._scrollback = list(reversed(history))
 
     def _valid(self, generation):
         return generation == self._generation and not self._paused and not self._stop_flag.is_set()
@@ -284,7 +305,7 @@ class Pipeline(QObject):
                     self._auth_failed = isinstance(exc, (AuthError, PermanentError))
                     self._last_sig = None  # unchanged failed frame may be retried
                     self._retry_at = time.monotonic() + 3
-                    self.rows_updated.emit(self.buffer.snapshot())
+                    self.rows_updated.emit(self._display_snapshot())
                     self.notice.emit(str(exc))
                     self._set_state(STATE_ERROR, "请检查服务设置" if self._auth_failed else "稍后自动重试")
             finally:
@@ -326,7 +347,9 @@ class Pipeline(QObject):
             tagged = bool(tagged_text)
             request_text = tagged_text or "\n".join(pending_lines)
             idx = staged.add(start, pending_lines)
-            self.rows_updated.emit(staged.snapshot())
+            committed = self._display_snapshot()
+            if not committed:
+                self.rows_updated.emit([dict(staged.rows[idx], pending=True)])
             self._set_state(STATE_WORKING, "正在翻译")
         last_emit = 0.0
         streamed = ""
@@ -345,7 +368,12 @@ class Pipeline(QObject):
                     if tagged:
                         staged.set_dst(idx, plain_translation(streamed, streaming=True))
                     last_emit = now
-                    self.rows_updated.emit(staged.snapshot())
+                    pending = staged.rows[idx]
+                    # Replacement text can overlap an already readable card.
+                    # Keep that card intact until the new version is complete.
+                    # On an append/reset, start showing new text only once it arrives.
+                    if pending["dst"].strip() and (not committed or plan.mode != "tail"):
+                        self.rows_updated.emit(committed + [dict(pending, pending=True)])
 
         t = time.perf_counter()
         out = self._translator.translate(request_text, "en2zh_cards" if tagged else "en2zh",
@@ -359,12 +387,14 @@ class Pipeline(QObject):
             if not self._valid(generation):
                 return
             staged.set_dst(idx, out, cards=cards)
+            if plan.mode == "reset":
+                self._remember_previous_view(staged)
             self.buffer = staged
             self._last_lines = lines
             self.stats["translate_calls"] += 1
             self.stats["translate_ms"] = round((time.perf_counter() - t) * 1000)
             self.notice.emit("")
-            self.rows_updated.emit(staged.snapshot())
+            self.rows_updated.emit(self._display_snapshot())
             self._idle()
 
     def _idle(self):

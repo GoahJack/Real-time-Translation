@@ -227,7 +227,7 @@ class Overlay(QWidget):
 
         panelrow = QHBoxLayout()
         self.copy_subtitle = self._button("复制译文", self._copy_latest, "quiet")
-        self.copy_subtitle.setToolTip("复制当前最新一段中文译文")
+        self.copy_subtitle.setToolTip("复制最新一段已完成的中文译文")
         self.copy_subtitle.setEnabled(False)
         self.btn_compose = self._button("写英文回复", self._toggle_composer, "toggle")
         self.btn_compose.setCheckable(True)
@@ -384,7 +384,7 @@ class Overlay(QWidget):
         self._state_name, self._state_message = state, message
         text, color = STATE.get(state, (state, MUTED))
         if state == STATE_WORKING and message:
-            text = message.replace("正在", "")
+            text = "翻译中" if message == "正在翻译" else message.replace("正在", "")
         self.status.setText("● " + text)
         self.status.setStyleSheet(themed(f"color:{color};font-weight:600;", self.theme))
         if not self.pipeline.has_source:
@@ -498,7 +498,7 @@ class Overlay(QWidget):
         self._feed_updating = True
         try:
             self.empty_panel.setVisible(not visible)
-            self.copy_subtitle.setEnabled(any(row.get("dst") for row in visible))
+            self.copy_subtitle.setEnabled(any(row.get("dst") and not row.get("pending") for row in visible))
             if not visible:
                 self._follow = True
                 self.btn_latest.hide()
@@ -603,7 +603,7 @@ class Overlay(QWidget):
 
     def _copy_latest(self):
         for row in reversed(self._visible_rows):
-            if row.get("dst"):
+            if row.get("dst") and not row.get("pending"):
                 QApplication.clipboard().setText(row["dst"])
                 self.copy_subtitle.setText("已复制")
                 QTimer.singleShot(1000, self, lambda: self.copy_subtitle.setText("复制译文"))

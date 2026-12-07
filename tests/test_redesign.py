@@ -245,3 +245,110 @@ def test_preview_reuses_ocr_model_and_reload_releases_old(qapp, monkeypatch):
     assert p.ocr_preview(sample) == ["Same model."]
     assert len(calls) == 2
     p.stop()
+
+
+def test_replacement_keeps_previous_view_until_new_text_and_preserves_scrollback(qapp, monkeypatch):
+    c = cfg()
+    set_(c, "ui.paragraph_cards", False)
+    p = Pipeline(c)
+    p._paused = False
+    o = Overlay(p, c)
+    updates = []
+    p.rows_updated.connect(updates.append)
+    monkeypatch.setattr(p, "_recognize", lambda lines, *_: lines)
+
+    def translate(source, direction, *, on_delta, should_cancel):
+        if source.startswith("Prior"):
+            return "旧译文。"
+        assert p.state == module.STATE_WORKING
+        assert [card.target.text() for card in o._cards] == ["旧译文。"]
+        on_delta("新")
+        assert [card.target.text() for card in o._cards] == ["旧译文。", "新"]
+        o._copy_latest()
+        assert qapp.clipboard().text() == "旧译文。"
+        return "新译文。"
+
+    monkeypatch.setattr(p._translator, "translate", translate)
+    try:
+        p._process(p._generation, ["Prior sentence."], None)
+        p._process(p._generation, ["Unrelated first.", "Unrelated second.", "Unrelated last."], None)
+        assert [card.target.text() for card in o._cards] == ["旧译文。", "新译文。"]
+        assert all(batch and batch[0]["dst"] == "旧译文。" for batch in updates[1:])
+        assert len(p.buffer.rows) == 1  # scrollback must not pollute OCR diff offsets
+        p.set_paused(True)
+        assert [card.target.text() for card in o._cards] == ["旧译文。", "新译文。"]
+        p.reset_view()
+        assert not o._cards and not p._scrollback
+    finally:
+        p.stop()
+        o.close()
+
+
+def test_rolling_tail_does_not_swap_readable_translation_for_partial_text(qapp, monkeypatch):
+    p = Pipeline(cfg())
+    p._paused = False
+    seen = []
+    p.rows_updated.connect(seen.append)
+    monkeypatch.setattr(p, "_recognize", lambda lines, *_: lines)
+
+    def translate(source, direction, *, on_delta, should_cancel):
+        on_delta("半句")
+        return "译文：" + source
+
+    monkeypatch.setattr(p._translator, "translate", translate)
+    try:
+        p._process(p._generation, ["Still thinking"], None)
+        old = p.buffer.last_dst()
+        seen.clear()
+        p._process(p._generation, ["Still thinking aloud."], None)
+        assert len(seen) == 1 and seen[0][0]["dst"] != old
+        assert not p._scrollback
+    finally:
+        p.stop()
+
+
+def test_failed_new_view_only_discards_its_partial_translation(qapp, monkeypatch):
+    p = Pipeline(cfg())
+    seen = []
+    p.rows_updated.connect(seen.append)
+    monkeypatch.setattr(p, "_capture_loop", lambda: p._stop_flag.wait())
+    monkeypatch.setattr(p, "_recognize", lambda lines, *_: lines)
+
+    def translate(source, direction, *, on_delta, should_cancel):
+        if source.startswith("Old"):
+            return "还在读的上一段。"
+        on_delta("失败前的不完整译文")
+        raise TranslateError("test timeout")
+
+    monkeypatch.setattr(p._translator, "translate", translate)
+    try:
+        p.start()
+        p._offer((p._generation, ["Old text."], None))
+        until(qapp, lambda: bool(seen) and seen[-1][0]["dst"] == "还在读的上一段。")
+        p._offer((p._generation, ["Other first.", "Other second.", "Other third."], None))
+        until(qapp, lambda: p.state == module.STATE_ERROR and len(seen) >= 4)
+        assert any(len(rows) == 2 and rows[-1].get("pending") for rows in seen)
+        assert [row["dst"] for row in seen[-1]] == ["还在读的上一段。"]
+    finally:
+        p.stop()
+
+
+def test_scrollback_is_bounded_and_does_not_duplicate_an_exact_revisited_screen():
+    p = Pipeline(cfg())
+    try:
+        total = module.SCROLLBACK_ROWS
+        for i in range(total + 5):
+            current = module.SegmentBuffer()
+            idx = current.add(0, [f"Screen {i}"])
+            current.set_dst(idx, f"Translation {i}")
+            p._remember_previous_view(current)
+            p.buffer = current
+        assert len(p._scrollback) == total
+        same = module.SegmentBuffer()
+        idx = same.add(0, ["Screen 10"])
+        same.set_dst(idx, "Translation 10")
+        p._remember_previous_view(same)
+        p.buffer = same
+        assert sum(row["src"] == "Screen 10" for row in p._display_snapshot()) == 1
+    finally:
+        p.stop()
