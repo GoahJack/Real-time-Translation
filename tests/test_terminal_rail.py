@@ -319,3 +319,45 @@ def test_reader_clamps_to_screen_without_overwriting_preferred_width(qapp):
     finally:
         o.close()
         p.stop()
+
+
+def test_copy_screenshot_grabs_only_visible_subtitle_widget(qapp, monkeypatch):
+    from app.ui import overlay as module
+
+    p, o = rail(qapp)
+    class Clipboard:
+        images = []
+
+        def setImage(self, image):
+            self.images.append(image)
+
+    clipboard = Clipboard()
+    monkeypatch.setattr(module.QApplication, "clipboard", lambda: clipboard)
+    tips = []
+    monkeypatch.setattr(module.QToolTip, "showText", lambda *args: tips.append(args[1]))
+    try:
+        o._render([dict(src="Sample text", dst="测试字幕")])
+        # Rendering must work with normal screen-capture exclusion left on.
+        o.action_copy_screenshot.trigger()
+        qapp.processEvents()
+        assert len(clipboard.images) == 1 and len(tips) == 1
+        first = clipboard.images[0]
+        assert not first.isNull()
+        assert first.deviceIndependentSize().toSize() == o.size()
+        assert first.pixelColor(first.width() // 2, first.height() - 35).alpha() > 0
+
+        o.btn_reader.click()
+        qapp.processEvents()
+        o.action_copy_screenshot.trigger()
+        qapp.processEvents()
+        assert clipboard.images[1].width() > first.width()
+        assert clipboard.images[1].deviceIndependentSize().toSize() == o.size()
+        assert p._translator.request_count == 0
+
+        o.hide()
+        o.action_copy_screenshot.trigger()
+        qapp.processEvents()
+        assert len(clipboard.images) == 2
+    finally:
+        o.close()
+        p.stop()

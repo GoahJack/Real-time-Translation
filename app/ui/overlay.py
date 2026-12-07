@@ -8,7 +8,7 @@ from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit,
-    QPushButton, QScrollArea, QSizeGrip, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QSizeGrip, QToolTip, QVBoxLayout, QWidget,
 )
 
 from ..config import get, get_api_key, save_partial, set_
@@ -191,6 +191,8 @@ class Overlay(QWidget):
         menu = QMenu(menu_button)
         menu.addAction("翻译设置", self.settings_requested.emit)
         menu.addAction("捕获自检", self.preview_requested.emit)
+        self.action_copy_screenshot = menu.addAction("复制字幕截图", self._queue_copy_screenshot)
+        self.action_copy_screenshot.setToolTip("只复制当前可见的字幕窗，不截桌面或虚拟机")
         self.action_paragraph_cards = menu.addAction("段落卡片")
         self.action_paragraph_cards.setCheckable(True)
         self.action_paragraph_cards.triggered.connect(self._toggle_paragraph_cards)
@@ -714,6 +716,23 @@ class Overlay(QWidget):
                 self.copy_subtitle.setText("已复制")
                 QTimer.singleShot(1000, self, lambda: self.copy_subtitle.setText("复制译文"))
                 return
+
+    def _queue_copy_screenshot(self):
+        # Let the menu close before rendering the subtitle widget.
+        QTimer.singleShot(0, self, self._copy_screenshot)
+
+    def _copy_screenshot(self):
+        if not self.isVisible():
+            return
+        # Render just this widget, not a desktop frame. Leave Windows capture
+        # exclusion in place so our OCR never reads its own output.
+        image = self.grab().toImage()
+        if image.isNull():
+            self._on_notice("没有截到字幕窗，请重新打开后再试。")
+            return
+        QApplication.clipboard().setImage(image)
+        QToolTip.showText(self.mapToGlobal(QPoint(self.width() // 2, 40)),
+                          "字幕截图已复制，切到聊天按 Ctrl+V", self)
 
     def set_click_through(self, enabled):
         set_click_through(hwnd_of(self), enabled)
