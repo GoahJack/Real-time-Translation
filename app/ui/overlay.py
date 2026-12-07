@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication, QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit,
@@ -23,6 +23,7 @@ from .theme import (
 MIN_WIDTH, MIN_HEIGHT, BAR_HEIGHT = 332, 350, 54
 DEFAULT_SIZE = (376, 550)
 READER_SIZE = (780, 730)
+READER_MIN_WIDTH, READER_GRIP = 420, 10
 STATE = {
     STATE_IDLE: ("待开始", MUTED),
     STATE_MONITORING: ("监听中", GOOD),
@@ -45,6 +46,7 @@ QLabel#feedTitle {{ font-family:{TITLE_FONT}; font-size:16px; font-weight:650; }
 QLabel#emptyTitle {{ font-family:{TITLE_FONT}; font-size:23px; font-weight:600; }}
 QLabel#source {{ color:{MUTED}; font-size:12px; }}
 QLabel#target {{ font-weight:550; }}
+QFrame#readerGripMark {{ background:{LINE}; border-radius:1px; }}
 QLabel#notice {{ color:#743b24; background:{ACCENT_SOFT}; border-radius:8px; padding:6px 8px; }}
 QPushButton#toggle:checked {{ color:#78351d; background:{ACCENT_SOFT}; border-color:#d9a994; }}
 QPushButton#banner {{ color:#743b24; text-align:left; background:{ACCENT_SOFT}; border-color:#e2c0ae; }}
@@ -62,6 +64,45 @@ def label(text="", name="", *, wrap=False, selectable=False):
     if selectable:
         widget.setTextInteractionFlags(Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard)
     return widget
+
+
+class ReaderWidthHandle(QWidget):
+    """Side grip: changes width while leaving the opposite edge and height fixed."""
+
+    def __init__(self, overlay, side):
+        super().__init__(overlay)
+        self.overlay, self.side = overlay, side
+        self.setCursor(Qt.SizeHorCursor)
+        self.setToolTip(("左" if side == "left" else "右") + "侧拖动调整宽版宽度")
+        self.mark = QFrame(self, objectName="readerGripMark")
+        self.mark.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.mark.setGeometry((self.width() - 2) // 2, max(0, (self.height() - 34) // 2), 2, 34)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.overlay._start_reader_resize(self.side, event.globalPosition().toPoint().x())
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton:
+            self.overlay._move_reader_resize(event.globalPosition().toPoint().x())
+            event.accept()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.overlay._move_reader_resize(event.globalPosition().toPoint().x())
+            self.overlay._finish_reader_resize()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
 
 
 class SegmentCard(QFrame):
@@ -106,6 +147,8 @@ class Overlay(QWidget):
         self._collapsed = False
         self._expanded_size = list(DEFAULT_SIZE)
         self._rail_geometry = None
+        self._reader_width_at_open = None
+        self._reader_drag = None
         self._reader_revision = 0
         self._rows = []
         self._visible_rows = []
@@ -279,6 +322,7 @@ class Overlay(QWidget):
         grip.setFixedSize(13, 13)
         footer.addWidget(grip)
         body.addLayout(footer)
+        self._reader_handles = [ReaderWidthHandle(self, side) for side in ("left", "right")]
 
         pipeline.state_changed.connect(self._on_state)
         pipeline.rows_updated.connect(self._render)
@@ -365,6 +409,7 @@ class Overlay(QWidget):
             self._save_geometry()
 
     def _save_geometry(self):
+        self._remember_reader_width()
         geometry = self._rail_geometry if self._rail_geometry is not None else self.geometry()
         if not self._collapsed:
             self._expanded_size = [geometry.width(), geometry.height()]
@@ -474,21 +519,82 @@ class Overlay(QWidget):
             screen = self.screen() or QGuiApplication.primaryScreen()
             if screen is not None:
                 area = screen.availableGeometry()
-                width = min(max(rail.width(), READER_SIZE[0]), area.width())
+                try:
+                    saved_width = int(get(self.cfg, "ui.reader_width") or max(rail.width(), READER_SIZE[0]))
+                except (TypeError, ValueError, OverflowError):
+                    saved_width = max(rail.width(), READER_SIZE[0])
+                width = min(max(READER_MIN_WIDTH, saved_width), area.width())
                 height = min(max(rail.height(), READER_SIZE[1]), area.height())
                 self.resize(width, height)
                 self._move_inside(area, QPoint(rail.center().x() - width // 2, rail.y()))
+            self._reader_width_at_open = self.width()
         else:
+            self._remember_reader_width()
+            self._reader_drag = None
+            self._reader_width_at_open = None
             rail, self._rail_geometry = self._rail_geometry, None
             self.setGeometry(rail)
+        for handle in self._reader_handles:
+            handle.setVisible(opening)
+            handle.raise_()
+        self._place_reader_handles()
         self.btn_reader.setChecked(opening)
         self.btn_reader.setText("返回窄栏" if opening else "宽版阅读")
         self.btn_reader.setToolTip("返回原来的字幕栏（Esc）" if opening else "展开现有字幕，阅读长回复")
         self.feed_title.setText("长回复" if opening else "终端字幕")
         self._reader_escape.setEnabled(opening)
+        self._queue_reading_anchor(anchor)
+
+    def _queue_reading_anchor(self, anchor):
         self._reader_revision += 1
         revision = self._reader_revision
         QTimer.singleShot(0, self, lambda: self._restore_reading_anchor(revision, anchor))
+
+    def _place_reader_handles(self):
+        for handle in getattr(self, "_reader_handles", []):
+            x = 1 if handle.side == "left" else self.width() - READER_GRIP - 1
+            handle.setGeometry(x, 44, READER_GRIP, max(0, self.height() - 70))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._place_reader_handles()
+
+    def _start_reader_resize(self, side, global_x):
+        screen = self.screen()
+        if self._rail_geometry is None or screen is None:
+            return
+        self._reader_drag = (side, global_x, self.geometry(), screen.availableGeometry(),
+                             None if self._follow else self._reading_anchor())
+
+    def _move_reader_resize(self, global_x):
+        if self._reader_drag is None:
+            return
+        side, origin, original, area, _ = self._reader_drag
+        left, right = original.x(), original.x() + original.width()
+        dx = global_x - origin
+        minimum = min(READER_MIN_WIDTH, original.width(), area.width())
+        # An overlay moved partly off-screen can still be resized without
+        # forcing its fixed edge farther outside the screen.
+        if side == "left":
+            left = min(right - minimum, max(min(left, area.x()), left + dx))
+        else:
+            right = max(left + minimum, min(max(right, area.x() + area.width()), right + dx))
+        self.setGeometry(QRect(left, original.y(), right - left, original.height()))
+
+    def _finish_reader_resize(self):
+        if self._reader_drag is None:
+            return
+        *_, anchor = self._reader_drag
+        self._reader_drag = None
+        self._remember_reader_width()
+        self._queue_reading_anchor(anchor)
+
+    def _remember_reader_width(self):
+        # Width clamped by a smaller monitor at open is not a preference change.
+        if self._reader_width_at_open is not None and self.width() != self._reader_width_at_open:
+            self._reader_width_at_open = self.width()
+            set_(self.cfg, "ui.reader_width", self.width())
+            self._save_preferences("ui.reader_width")
 
     def _render(self, rows):
         self._rows = rows

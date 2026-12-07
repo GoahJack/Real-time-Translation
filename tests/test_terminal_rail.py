@@ -1,12 +1,13 @@
 """Host subtitle rail: display switches are local and don't restart capture."""
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QAbstractSlider
 
 from app.config import get, load, set_
 from app.pipeline import Pipeline
-from app.ui.overlay import DEFAULT_SIZE, MIN_WIDTH, Overlay
+from app.ui.overlay import DEFAULT_SIZE, MIN_WIDTH, READER_MIN_WIDTH, Overlay
 from app.ui.settings import SettingsDialog
 from app.ui.theme import PAPER, themed
 
@@ -240,6 +241,81 @@ def test_paragraph_menu_switches_aligned_batch_without_a_new_translation(qapp):
         o.action_paragraph_cards.trigger()
         assert [card.target.text() for card in o._cards] == ["甲", "乙"]
         assert p._translator.request_count == 0
+    finally:
+        o.close()
+        p.stop()
+
+
+def drag_reader_edge(qapp, handle, dx):
+    local = handle.rect().center()
+    origin = handle.mapToGlobal(local)
+    for kind, cursor, button, buttons in (
+        (QEvent.MouseButtonPress, origin, Qt.LeftButton, Qt.LeftButton),
+        (QEvent.MouseMove, origin + QPoint(dx, 0), Qt.NoButton, Qt.LeftButton),
+        (QEvent.MouseButtonRelease, origin + QPoint(dx, 0), Qt.LeftButton, Qt.NoButton),
+    ):
+        event = QMouseEvent(kind, QPointF(handle.mapFromGlobal(cursor)), QPointF(cursor),
+                            button, buttons, Qt.NoModifier)
+        qapp.sendEvent(handle, event)
+    qapp.processEvents()
+
+
+def test_reader_side_drags_only_adjust_width_and_survive_relaunch(qapp):
+    p, o = rail(qapp)
+    try:
+        rail_geometry = o.geometry()
+        assert not any(handle.isVisible() for handle in o._reader_handles)
+        o.btn_reader.click()
+        qapp.processEvents()
+        reader = o.geometry()
+        left, right = o._reader_handles
+        assert all(handle.isVisible() for handle in o._reader_handles)
+        assert left.cursor().shape() == right.cursor().shape() == Qt.SizeHorCursor
+
+        drag_reader_edge(qapp, right, -90)
+        assert o.width() == reader.width() - 90
+        assert o.x() == reader.x() and o.height() == reader.height()
+        assert get(load(), "ui.reader_width") == o.width()
+
+        right_edge = o.geometry().right()
+        drag_reader_edge(qapp, left, 10_000)
+        assert o.width() == READER_MIN_WIDTH and o.geometry().right() == right_edge
+        assert o.height() == reader.height()
+
+        o.btn_reader.click()
+        assert o.geometry() == rail_geometry
+        assert not any(handle.isVisible() for handle in o._reader_handles)
+        o.btn_reader.click()
+        assert o.width() == READER_MIN_WIDTH
+    finally:
+        o.close()
+        p.stop()
+
+    p, reopened = rail(qapp)
+    try:
+        assert reopened.geometry() == rail_geometry
+        reopened.btn_reader.click()
+        assert reopened.width() == READER_MIN_WIDTH
+        area = reopened.screen().availableGeometry()
+        drag_reader_edge(qapp, reopened._reader_handles[0], -10_000)
+        assert reopened.x() == area.x()
+        assert area.contains(reopened.geometry())
+    finally:
+        reopened.close()
+        p.stop()
+
+
+def test_reader_clamps_to_screen_without_overwriting_preferred_width(qapp):
+    p, o = rail(qapp)
+    try:
+        area = o.screen().availableGeometry()
+        preferred = area.width() + 384
+        set_(o.cfg, "ui.reader_width", preferred)
+        o.btn_reader.click()
+        assert o.width() == area.width()
+        assert area.contains(o.geometry())
+        o.btn_reader.click()
+        assert get(o.cfg, "ui.reader_width") == preferred
     finally:
         o.close()
         p.stop()

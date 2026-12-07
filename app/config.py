@@ -48,6 +48,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "collapsed": False,
         "pos": None,
         "size": [376, 550],
+        "reader_width": None,
         "composer_open": False,
         "rail_version": 0,
     },
