@@ -224,3 +224,22 @@ def test_theme_switch_previews_then_saves_without_replacing_subtitles(qapp):
         dialog.close()
         o.close()
         p.stop()
+
+
+def test_paragraph_menu_switches_aligned_batch_without_a_new_translation(qapp):
+    p, o = rail(qapp)
+    try:
+        row = dict(src="Original batch", dst="整段译文", cards=(("A", "甲"), ("B", "乙")))
+        o._render([row])
+        assert [card.target.text() for card in o._cards] == ["甲", "乙"]
+        QTest.mouseClick(o.copy_subtitle, Qt.LeftButton)
+        assert qapp.clipboard().text() == "乙"
+        o.action_paragraph_cards.trigger()
+        assert [card.target.text() for card in o._cards] == ["整段译文"]
+        assert get(load(), "ui.paragraph_cards") is False
+        o.action_paragraph_cards.trigger()
+        assert [card.target.text() for card in o._cards] == ["甲", "乙"]
+        assert p._translator.request_count == 0
+    finally:
+        o.close()
+        p.stop()

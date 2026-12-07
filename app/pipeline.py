@@ -12,6 +12,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from .capture import CaptureError, RegionCapturer, signature, signature_diff
 from .config import get, get_api_key
 from .ocr import create_engine
+from .paragraphs import marker_payload, pair_translation, plain_translation, source_units
 from .textdiff import SegmentBuffer, normalize_ocr_lines, plan_update
 from .translate import ApiSettings, AuthError, Cancelled, PermanentError, TranslateError, Translator
 from .winutil import window_region
@@ -296,7 +297,8 @@ class Pipeline(QObject):
                 self._engine = None
                 self._engine, self._engine_note = create_engine(*engine_spec)
                 self._loaded_engine_spec = engine_spec
-            return normalize_ocr_lines(self._engine.recognize(frame).lines)
+            result = self._engine.recognize(frame)
+            return normalize_ocr_lines(result.lines, result.break_before)
 
     def _process(self, generation, frame, engine_spec):
         t = time.perf_counter()
@@ -318,31 +320,45 @@ class Pipeline(QObject):
                 start = 0
             elif plan.mode == "tail":
                 start = staged.truncate_at(plan.start)
-            idx = staged.add(start, lines[start:])
+            pending_lines = lines[start:]
+            units = source_units(pending_lines) if get(self.cfg, "ui.paragraph_cards", True) else []
+            tagged_text = marker_payload(units) if len(units) > 1 else ""
+            tagged = bool(tagged_text)
+            request_text = tagged_text or "\n".join(pending_lines)
+            idx = staged.add(start, pending_lines)
             self.rows_updated.emit(staged.snapshot())
             self._set_state(STATE_WORKING, "正在翻译")
         last_emit = 0.0
+        streamed = ""
 
         def delta(text):
-            nonlocal last_emit
+            nonlocal last_emit, streamed
             with self._lock:
                 if not self._valid(generation):
                     return
-                staged.append_dst(idx, text)
+                if tagged:
+                    streamed += text
+                else:
+                    staged.append_dst(idx, text)
                 now = time.monotonic()
                 if now - last_emit >= 0.08:
+                    if tagged:
+                        staged.set_dst(idx, plain_translation(streamed, streaming=True))
                     last_emit = now
                     self.rows_updated.emit(staged.snapshot())
 
         t = time.perf_counter()
-        out = self._translator.translate("\n".join(lines[start:]), "en2zh", on_delta=delta,
-                                         should_cancel=lambda: not self._valid(generation))
+        out = self._translator.translate(request_text, "en2zh_cards" if tagged else "en2zh",
+                                         on_delta=delta, should_cancel=lambda: not self._valid(generation))
+        cards = pair_translation(units, out) if tagged else ()
+        if tagged:
+            out = plain_translation(out)
         if not out.strip():
             raise TranslateError("服务返回空译文")
         with self._lock:
             if not self._valid(generation):
                 return
-            staged.set_dst(idx, out)
+            staged.set_dst(idx, out, cards=cards)
             self.buffer = staged
             self._last_lines = lines
             self.stats["translate_calls"] += 1

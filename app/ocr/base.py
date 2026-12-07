@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from statistics import median
 
 import numpy as np
 
@@ -12,6 +13,7 @@ class OcrResult:
     lines: list[str] = field(default_factory=list)
     scores: list[float] = field(default_factory=list)
     raw: list[tuple] = field(default_factory=list)
+    break_before: frozenset[int] = field(default_factory=frozenset)
 
     @property
     def text(self) -> str:
@@ -109,6 +111,7 @@ def assemble_lines(items: list[dict], min_score: float = 0.5) -> OcrResult:
     rows.sort(key=lambda row: sum((r["y0"] + r["y1"]) / 2 for r in row) / len(row))
     lines: list[str] = []
     scores: list[float] = []
+    centers, heights = [], []
     for row in rows:
         row.sort(key=lambda it: it["x0"])
         text = ""
@@ -117,4 +120,19 @@ def assemble_lines(items: list[dict], min_score: float = 0.5) -> OcrResult:
         if text.strip():
             lines.append(text.strip())
             scores.append(min(item["score"] for item in row))
-    return OcrResult(lines=lines, scores=scores, raw=[(i["text"], i["score"]) for i in kept])
+            top = min(item["y0"] for item in row)
+            bottom = max(item["y1"] for item in row)
+            centers.append((top + bottom) / 2)
+            heights.append(max(1.0, bottom - top))
+    gaps = [b - a for a, b in zip(centers, centers[1:])]
+    typical_height = median(heights) if heights else 1.0
+    normal_steps = [g for g in gaps if g <= 1.8 * typical_height]
+    threshold = max(1.9 * typical_height, 1.45 * median(normal_steps)) if normal_steps else 2.3 * typical_height
+    # If every gap is similar and no ordinary line spacing is observable,
+    # don't interpret uniformly loose line spacing as a string of paragraphs.
+    breaks = frozenset(
+        i for i, gap in enumerate(gaps, 1)
+        if gap >= threshold and (normal_steps or len(gaps) == 1 or gap >= 1.45 * min(gaps))
+    )
+    return OcrResult(lines=lines, scores=scores, raw=[(i["text"], i["score"]) for i in kept],
+                     break_before=breaks)

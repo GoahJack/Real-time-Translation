@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import get, get_api_key, save_partial, set_
+from ..paragraphs import display_rows
 from ..pipeline import STATE_ERROR, STATE_IDLE, STATE_MONITORING, STATE_NOKEY, STATE_PAUSED, STATE_WORKING
 from ..winutil import exclude_from_capture, hwnd_of, set_click_through
 from .theme import (
@@ -107,6 +108,7 @@ class Overlay(QWidget):
         self._rail_geometry = None
         self._reader_revision = 0
         self._rows = []
+        self._visible_rows = []
         self._cards = []
         self._result_text = ""
         self._key_present = False
@@ -146,6 +148,9 @@ class Overlay(QWidget):
         menu = QMenu(menu_button)
         menu.addAction("翻译设置", self.settings_requested.emit)
         menu.addAction("捕获自检", self.preview_requested.emit)
+        self.action_paragraph_cards = menu.addAction("段落卡片")
+        self.action_paragraph_cards.setCheckable(True)
+        self.action_paragraph_cards.triggered.connect(self._toggle_paragraph_cards)
         menu.addSeparator()
         menu.addAction("贴左边", lambda: self.dock("left"))
         menu.addAction("贴右边", lambda: self.dock("right"))
@@ -291,6 +296,7 @@ class Overlay(QWidget):
 
     def apply_config(self, cfg):
         self.cfg = cfg
+        self.action_paragraph_cards.setChecked(bool(get(cfg, "ui.paragraph_cards", True)))
         theme = theme_name(get(cfg, "ui.theme"))
         if theme != self.theme:
             self.theme = theme
@@ -486,7 +492,7 @@ class Overlay(QWidget):
 
     def _render(self, rows):
         self._rows = rows
-        visible = rows[-80:]
+        self._visible_rows = visible = display_rows(rows, split=self.action_paragraph_cards.isChecked())
         sb = self.scroll.verticalScrollBar()
         previous = sb.value()
         self._feed_updating = True
@@ -515,6 +521,11 @@ class Overlay(QWidget):
             self._feed_updating = False
         if self._follow:
             self._queue_tail()
+
+    def _toggle_paragraph_cards(self, enabled):
+        set_(self.cfg, "ui.paragraph_cards", enabled)
+        self._save_preferences("ui.paragraph_cards")
+        self._render(self._rows)
 
     def _toggle_pause(self):
         if self.pipeline.paused and not self.pipeline.has_source:
@@ -591,7 +602,7 @@ class Overlay(QWidget):
             QTimer.singleShot(1000, self, lambda: self.btn_copy.setText("复制英文"))
 
     def _copy_latest(self):
-        for row in reversed(self._rows):
+        for row in reversed(self._visible_rows):
             if row.get("dst"):
                 QApplication.clipboard().setText(row["dst"])
                 self.copy_subtitle.setText("已复制")

@@ -23,7 +23,15 @@ SYSTEM_ZH2EN = (
     "只输出英文译文，不要解释、不要加引号。保留代码、命令、专有名词原样。"
 )
 
-DIRECTIONS = {"en2zh": SYSTEM_EN2ZH, "zh2en": SYSTEM_ZH2EN}
+DIRECTIONS = {
+    "en2zh": SYSTEM_EN2ZH,
+    "en2zh_cards": SYSTEM_EN2ZH + (
+        "输入已分段，每段以单独一行的 [[TT:数字]] 标记开始。"
+        "按原顺序原样输出每个标记（包括方括号和编号），紧接着输出该段的完整译文。"
+        "不要增删标记，不要跨段合并内容，不要加标题或代码围栏包住整份输出。"
+    ),
+    "zh2en": SYSTEM_ZH2EN,
+}
 
 
 class AuthError(RuntimeError):

@@ -96,3 +96,39 @@ def test_window_mode_with_missing_window_reports_clear_error():
     with pytest.raises(CaptureError, match="定位窗口失败"):
         pipe.capture_preview()
     pipe.deleteLater()
+
+
+@pytest.mark.parametrize("mode", ["accept", "ignore", "off"])
+def test_paragraph_translation_uses_one_stream_and_falls_back(qapp, fake_api, monkeypatch, mode):
+    import demo.fake_api as service
+
+    cfg = _cfg(fake_api)
+    set_(cfg, "ui.paragraph_cards", mode != "off")
+    pipeline = Pipeline(cfg)
+    pipeline._paused = False
+    source = ["Check the logs.", "\nRun the tests."]
+    monkeypatch.setattr(pipeline, "_recognize", lambda *_: source)
+    requests = []
+    updates = []
+    pipeline.rows_updated.connect(updates.append)
+
+    def respond(text):
+        requests.append(text)
+        if mode == "accept":
+            return "[[TT:1]]\n检查日志。\n\n[[TT:2]]\n运行测试。"
+        return "先检查日志，再运行测试。"
+
+    monkeypatch.setattr(service, "translate_block", respond)
+    try:
+        pipeline._process(pipeline._generation, None, pipeline._engine_cfg)
+        assert len(requests) == pipeline._translator.request_count == 1
+        row = pipeline.buffer.snapshot()[0]
+        assert "[[TT:" not in row["dst"]
+        assert not any("[[TT:" in row["dst"] for batch in updates for row in batch)
+        if mode == "accept":
+            assert row["cards"] == (("Check the logs.", "检查日志。"), ("Run the tests.", "运行测试。"))
+        else:
+            assert "cards" not in row and row["dst"] == "先检查日志，再运行测试。"
+        assert ("[[TT:1]]" in requests[0]) == (mode != "off")
+    finally:
+        pipeline.stop()

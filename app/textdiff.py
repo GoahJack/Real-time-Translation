@@ -12,21 +12,27 @@ _BULLET_PREFIX = ("-", "*", "•", "·", "▪", ">", "1.", "2.", "3.")
 # --------------------------------------------------------------------------- #
 # 归一化
 # --------------------------------------------------------------------------- #
-def normalize_ocr_lines(raw: list[str]) -> list[str]:
+def normalize_ocr_lines(raw: list[str], break_before: frozenset[int] = frozenset()) -> list[str]:
     """清洗 OCR 原始行：去空白、合并被硬换行切断的句子、修复 - 断词。"""
-    cleaned: list[str] = []
-    for line in raw or []:
+    cleaned: list[tuple[str, bool]] = []
+    boundary = False
+    for i, line in enumerate(raw or []):
+        boundary = boundary or i in break_before or not str(line).strip()
         text = " ".join(str(line).split())
         if not text:
             continue
         if len(text) == 1 and not text.isalnum():  # 纯噪声（"|" "。" 之类）
             continue
-        cleaned.append(text)
+        cleaned.append((text, boundary))
+        boundary = False
 
     merged: list[str] = []
-    for text in cleaned:
+    for text, boundary in cleaned:
         if not merged:
             merged.append(text)
+            continue
+        if boundary:
+            merged.append("\n" + text)
             continue
         prev = merged[-1]
         starts_lower = text[:1].islower()
@@ -183,9 +189,11 @@ class SegmentBuffer:
         self._trim()
         return len(self.rows) - 1
 
-    def set_dst(self, index: int, text: str) -> None:
+    def set_dst(self, index: int, text: str, *, cards=()) -> None:
         if 0 <= index < len(self.rows):
             self.rows[index]["dst"] = text
+            if cards:
+                self.rows[index]["cards"] = cards
 
     def append_dst(self, index: int, delta: str) -> None:
         if 0 <= index < len(self.rows):
