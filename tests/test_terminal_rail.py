@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QAbstractSlider
 
 from app.config import get, load, set_
 from app.pipeline import Pipeline
-from app.ui.overlay import DEFAULT_SIZE, Overlay
+from app.ui.overlay import DEFAULT_SIZE, MIN_WIDTH, Overlay
 
 
 def rail(qapp):
@@ -160,6 +160,31 @@ def test_reader_keeps_follow_mode_and_can_collapse_to_control_bar(qapp):
         assert o.height() < 75
         o._toggle_collapse()
         assert (o.width(), o.height()) == DEFAULT_SIZE
+    finally:
+        o.close()
+        p.stop()
+
+
+def test_paper_layout_keeps_reader_controls_accessible_at_minimum_width(qapp):
+    p, o = rail(qapp)
+    try:
+        assert o.empty_panel.isVisible()
+        o.resize(MIN_WIDTH, DEFAULT_SIZE[1])
+        o._render([dict(src=f"Line {i}", dst=f"第 {i} 行译文") for i in range(25)])
+        sb = o.scroll.verticalScrollBar()
+        for _ in range(20):
+            QTest.qWait(20)
+            if sb.maximum() > 0 and sb.value() == sb.maximum():
+                break
+        sb.triggerAction(QAbstractSlider.SliderToMinimum)
+        qapp.processEvents()
+        assert o.width() == MIN_WIDTH
+        assert not o.empty_panel.isVisible()
+        assert o.btn_latest.isVisible() and o.btn_language.isVisible() and o.btn_reader.isVisible()
+        assert o.content.rect().contains(o.btn_language.geometry())
+        assert o.feed_direction.geometry().right() < o.btn_latest.geometry().left()
+        o._render([])
+        assert o.empty_panel.isVisible() and not o.btn_latest.isVisible()
     finally:
         o.close()
         p.stop()

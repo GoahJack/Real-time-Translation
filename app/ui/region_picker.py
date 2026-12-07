@@ -58,7 +58,7 @@ class RegionPicker(QWidget):
             for rect, pixmap in self._shots:
                 painter.drawPixmap(rect, pixmap)
             painter.restore()
-            pen = QPen(QColor(204, 190, 255))
+            pen = QPen(QColor("#e7a68b"))
             pen.setWidth(2)
             painter.setPen(pen)
             painter.drawRect(self._sel.adjusted(0, 0, -1, -1))
@@ -67,7 +67,7 @@ class RegionPicker(QWidget):
             painter.setPen(QColor(255, 255, 255))
             painter.drawText(self._sel.adjusted(6, 6, -6, -6), Qt.AlignLeft | Qt.AlignTop, label)
 
-        painter.setPen(QColor(235, 238, 245))
+        painter.setPen(QColor("#fff3e8"))
         painter.drawText(
             self.rect().adjusted(0, 24, 0, 0),
             Qt.AlignHCenter | Qt.AlignTop,

@@ -6,6 +6,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
+from .theme import ACCENT, CONTROLS, SURFACE
+
 
 def app_icon() -> QIcon:
     pixmap = QPixmap(64, 64)
@@ -13,13 +15,13 @@ def app_icon() -> QIcon:
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor("#74e0b6"))
+    painter.setBrush(QColor(ACCENT))
     painter.drawRoundedRect(3, 3, 58, 58, 15, 15)
     font = QFont("Microsoft YaHei UI")
     font.setPixelSize(36)
     font.setBold(True)
     painter.setFont(font)
-    painter.setPen(QColor("#102722"))
+    painter.setPen(QColor(SURFACE))
     painter.drawText(pixmap.rect(), Qt.AlignCenter, "译")
     painter.end()
     return QIcon(pixmap)
@@ -32,6 +34,7 @@ class Tray(QSystemTrayIcon):
         self.pipeline = pipeline
         self.setToolTip("屏译 Timely Translation")
         menu = QMenu()
+        menu.setStyleSheet(CONTROLS)
 
         self.act_toggle = menu.addAction("显示 / 隐藏")
         self.act_toggle.triggered.connect(self._toggle_window)

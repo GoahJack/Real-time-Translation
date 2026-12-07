@@ -14,53 +14,39 @@ from PySide6.QtWidgets import (
 from ..config import get, get_api_key, save_partial, set_
 from ..pipeline import STATE_ERROR, STATE_IDLE, STATE_MONITORING, STATE_NOKEY, STATE_PAUSED, STATE_WORKING
 from ..winutil import exclude_from_capture, hwnd_of, set_click_through
+from .theme import ACCENT, ACCENT_SOFT, BAD, CONTROLS, GOOD, LINE, MUTED, PAPER, SURFACE, TINT, TITLE_FONT, WARN
 
 MIN_WIDTH, MIN_HEIGHT, BAR_HEIGHT = 332, 350, 54
 DEFAULT_SIZE = (376, 550)
 READER_SIZE = (780, 730)
 STATE = {
-    STATE_IDLE: ("待开始", "#a6b3d0"),
-    STATE_MONITORING: ("监听中", "#8de0c1"),
-    STATE_WORKING: ("处理中", "#ffd6a1"),
-    STATE_PAUSED: ("已暂停", "#bdc6de"),
-    STATE_ERROR: ("需检查", "#ffafa6"),
-    STATE_NOKEY: ("待连接", "#ffd6a1"),
+    STATE_IDLE: ("待开始", MUTED),
+    STATE_MONITORING: ("监听中", GOOD),
+    STATE_WORKING: ("处理中", WARN),
+    STATE_PAUSED: ("已暂停", MUTED),
+    STATE_ERROR: ("需检查", BAD),
+    STATE_NOKEY: ("待连接", WARN),
 }
 
-STYLE = """
-QWidget { color:#edf2ff; font-family:'Microsoft YaHei UI','Noto Sans CJK SC','Segoe UI'; font-size:13px; }
-QFrame#shell { background:#14192b; border:1px solid #3c4769; border-radius:16px; }
-QFrame#sourceBar { background:#1b2238; border:1px solid #303b5b; border-radius:9px; }
-QFrame#segment { background:#202943; border:1px solid #344161; border-radius:9px; }
-QFrame#segment[latest="true"] { border-left:3px solid #b9adff; }
-QFrame#composer { background:#1d263b; border:1px solid #39476b; border-radius:9px; }
-QLabel#brand { font-size:16px; font-weight:700; }
-QLabel#mark { background:#d6cdff; color:#241a47; border-radius:8px; font-size:15px; font-weight:700; }
-QLabel#eyebrow { color:#b6c0e0; font-size:11px; font-weight:650; }
-QLabel#muted { color:#aab6d3; font-size:11px; }
-QLabel#source { color:#aab9df; font-size:12px; }
-QLabel#target { color:#f1f4ff; font-weight:550; }
-QLabel#notice { color:#ffdaab; background:#352b2b; border-radius:6px; padding:5px 8px; }
-QPushButton { background:#293552; border:1px solid #455377; border-radius:6px; padding:5px 8px; }
-QPushButton:hover { background:#38466a; }
-QPushButton:focus, QLineEdit:focus { border:1px solid #d0c5ff; }
-QPushButton:disabled { color:#8b97b0; background:#20293e; border-color:#36415d; }
-QPushButton#primary { background:#d4cbff; color:#251b46; font-weight:700; border-color:#d4cbff; }
-QPushButton#primary:disabled { background:#364062; color:#a9b2d6; border-color:#364062; }
-QPushButton#quiet { background:transparent; color:#c0cbee; border:none; padding:4px 6px; }
-QPushButton#quiet:hover { background:#333f60; }
-QPushButton#toggle:checked { color:#e6ddff; background:#41365f; border-color:#7563a9; }
-QPushButton#banner { color:#ffe5bc; text-align:left; background:#352d30; border-color:#7b6759; }
-QLineEdit, QPlainTextEdit { background:#13192b; border:1px solid #3f4d70; padding:6px 8px;
- border-radius:6px; selection-background-color:#64568d; }
-QPlainTextEdit#result { color:#ddf8ee; font-size:12px; }
-QScrollArea, QWidget#feed { background:transparent; border:0; }
-QScrollBar:vertical { background:transparent; width:6px; }
-QScrollBar::handle:vertical { background:#536184; border-radius:3px; min-height:20px; }
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
-QMenu { background:#222d47; border:1px solid #526184; padding:5px; }
-QMenu::item { padding:6px 15px; }
-QMenu::item:selected { background:#453963; }
+STYLE = CONTROLS + f"""
+QFrame#shell {{ background:{PAPER}; border:1px solid #cbc2b5; border-radius:15px; }}
+QFrame#sourceBar {{ background:{TINT}; border:1px solid {LINE}; border-radius:9px; }}
+QFrame#segment {{ background:{SURFACE}; border:1px solid {LINE}; border-radius:10px; }}
+QFrame#segment[latest="true"] {{ border-left:3px solid {ACCENT}; }}
+QFrame#composer {{ background:{SURFACE}; border:1px solid #d9cfc2; border-radius:13px; }}
+QLabel#brand {{ font-family:{TITLE_FONT}; font-size:17px; font-weight:650; }}
+QLabel#mark {{ background:{ACCENT_SOFT}; color:{ACCENT}; border-radius:8px; font-size:15px; font-weight:700; }}
+QLabel#eyebrow {{ color:{MUTED}; font-size:11px; font-weight:650; }}
+QLabel#feedTitle {{ font-family:{TITLE_FONT}; font-size:16px; font-weight:650; }}
+QLabel#emptyTitle {{ font-family:{TITLE_FONT}; font-size:23px; font-weight:600; }}
+QLabel#source {{ color:{MUTED}; font-size:12px; }}
+QLabel#target {{ font-weight:550; }}
+QLabel#notice {{ color:#743b24; background:{ACCENT_SOFT}; border-radius:8px; padding:6px 8px; }}
+QPushButton#toggle:checked {{ color:#78351d; background:{ACCENT_SOFT}; border-color:#d9a994; }}
+QPushButton#banner {{ color:#743b24; text-align:left; background:{ACCENT_SOFT}; border-color:#e2c0ae; }}
+QLineEdit#prompt {{ font-size:14px; padding:8px 9px; }}
+QPlainTextEdit#result {{ background:{PAPER}; color:#473d33; font-size:13px; }}
+QScrollArea, QWidget#feed {{ background:transparent; border:0; }}
 """
 
 
@@ -99,7 +85,7 @@ class SegmentCard(QFrame):
             self.style().polish(self)
         self.source.setText(src)
         self.source.setVisible(bool(src) and show_original)
-        self.target.setStyleSheet(f"font-size:{font_size}px;" + ("" if dst else "color:#a5b2d3;"))
+        self.target.setStyleSheet(f"font-size:{font_size}px;" + ("" if dst else f"color:{MUTED};"))
         self.target.setText(dst or "正在翻译…")
 
 
@@ -145,7 +131,7 @@ class Overlay(QWidget):
         mark.setAlignment(Qt.AlignCenter)
         mark.setFixedSize(29, 29)
         header.addWidget(mark)
-        header.addWidget(label("终端字幕", "brand"))
+        header.addWidget(label("实时翻译", "brand"))
         self.status = label("● 待开始", "muted")
         header.addWidget(self.status, 0, Qt.AlignVCenter)
         header.addStretch()
@@ -192,8 +178,10 @@ class Overlay(QWidget):
 
         streambar = QHBoxLayout()
         streambar.setSpacing(5)
-        self.feed_title = label("读回复  ·  EN → 中", "eyebrow")
+        self.feed_title = label("终端字幕", "feedTitle")
         streambar.addWidget(self.feed_title)
+        self.feed_direction = label("EN → 中", "eyebrow")
+        streambar.addWidget(self.feed_direction)
         streambar.addStretch()
         self.btn_language = self._button("双语", self._toggle_original, "toggle")
         self.btn_language.setCheckable(True)
@@ -211,9 +199,17 @@ class Overlay(QWidget):
         self.stream = QVBoxLayout(feed)
         self.stream.setContentsMargins(0, 0, 3, 0)
         self.stream.setSpacing(7)
+        self.empty_panel = QWidget()
+        empty_layout = QVBoxLayout(self.empty_panel)
+        empty_layout.setContentsMargins(14, 25, 14, 16)
+        empty_layout.setSpacing(9)
+        self.empty_title = label(name="emptyTitle", wrap=True)
+        self.empty_title.setAlignment(Qt.AlignCenter)
         self.empty = label(name="source", wrap=True)
         self.empty.setAlignment(Qt.AlignCenter)
-        self.stream.addWidget(self.empty)
+        empty_layout.addWidget(self.empty_title)
+        empty_layout.addWidget(self.empty)
+        self.stream.addWidget(self.empty_panel)
         self.stream.addStretch()
         self.scroll.setWidget(feed)
         body.addWidget(self.scroll, 1)
@@ -244,9 +240,9 @@ class Overlay(QWidget):
         lay.setContentsMargins(8, 7, 8, 7)
         lay.setSpacing(5)
         entry = QHBoxLayout()
-        self.input = QLineEdit()
+        self.input = QLineEdit(objectName="prompt")
         self.input.setAccessibleName("输入要翻译成英文的中文")
-        self.input.setPlaceholderText("写中文，回车转英文")
+        self.input.setPlaceholderText("用中文写回复，回车翻成英文")
         self.btn_translate = self._button("翻译", self._do_translate, "primary")
         self.input.returnPressed.connect(self._do_translate)
         entry.addWidget(self.input, 1)
@@ -309,12 +305,10 @@ class Overlay(QWidget):
         self.source_title.setText(title)
         self.btn_region.setText(button)
         self.btn_region.setToolTip("把 VM 窗口放在桌面上，只框回复正文；Esc 可取消")
+        self.empty_title.setText("等待终端回复" if self.pipeline.has_source else "从框选回复开始")
         self.empty.setText(
-            "等待英文回复\n\n字幕出现在这里。\n"
-            "往上翻可以查看当前画面的早些段落。"
-            if self.pipeline.has_source else
-            "把虚拟机放在旁边\n\n点「框选」，拖住 Claude 回复正文。\n"
-            "尽量不框命令、输入栏和工具日志。"
+            "识别到的英文和译文会出现在这里。" if self.pipeline.has_source else
+            "点「框选」，选中虚拟机里 Claude 的回复正文，避开输入区和工具日志。"
         )
         self._set_composer(bool(get(cfg, "ui.composer_open", False)), persist=False)
         self._update_language()
@@ -375,7 +369,7 @@ class Overlay(QWidget):
 
     def _on_state(self, state, message):
         self._state_name, self._state_message = state, message
-        text, color = STATE.get(state, (state, "#a9b9c7"))
+        text, color = STATE.get(state, (state, MUTED))
         if state == STATE_WORKING and message:
             text = message.replace("正在", "")
         self.status.setText("● " + text)
@@ -477,7 +471,7 @@ class Overlay(QWidget):
         self.btn_reader.setChecked(opening)
         self.btn_reader.setText("返回窄栏" if opening else "宽版阅读")
         self.btn_reader.setToolTip("返回原来的字幕栏（Esc）" if opening else "展开现有字幕，阅读长回复")
-        self.feed_title.setText("阅读长回复  ·  EN → 中" if opening else "读回复  ·  EN → 中")
+        self.feed_title.setText("长回复" if opening else "终端字幕")
         self._reader_escape.setEnabled(opening)
         self._reader_revision += 1
         revision = self._reader_revision
@@ -490,7 +484,7 @@ class Overlay(QWidget):
         previous = sb.value()
         self._feed_updating = True
         try:
-            self.empty.setVisible(not visible)
+            self.empty_panel.setVisible(not visible)
             self.copy_subtitle.setEnabled(any(row.get("dst") for row in visible))
             if not visible:
                 self._follow = True

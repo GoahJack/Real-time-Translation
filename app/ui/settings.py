@@ -29,6 +29,7 @@ from .. import __version__
 from ..config import config_dir, config_path, get, get_api_key, set_, set_api_key, save
 from ..translate import ApiSettings, Translator
 from ..winutil import enum_visible_windows
+from .theme import BAD, DIALOG, GOOD, MUTED, WARN
 
 
 class SettingsDialog(QDialog):
@@ -42,29 +43,16 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("屏译 · 设置")
         self.setMinimumWidth(575)
-        self.setStyleSheet("""
-            QDialog { background:#14192b; color:#edf2ff; }
-            QLabel,QCheckBox,QGroupBox { color:#edf2ff; }
-            QTabWidget::pane { border:1px solid #3c4769; border-radius:8px; background:#202943; }
-            QTabBar::tab { background:#252f49; padding:8px 16px; color:#b6c0e0; }
-            QTabBar::tab:selected { background:#41365f; color:#f1eaff; }
-            QPushButton,QLineEdit,QSpinBox,QDoubleSpinBox,QComboBox {
-                background:#1b2238; color:#f1f4ff; border:1px solid #455377;
-                border-radius:5px; padding:5px 7px;
-            }
-            QPushButton:hover { background:#38466a; }
-            QComboBox QAbstractItemView { background:#202943;color:#edf2ff; }
-        """)
+        self.setStyleSheet(DIALOG)
         self.cfg = copy.deepcopy(cfg)
         self._ping_done.connect(self._on_ping_done)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 16, 18, 14)
-        title = QLabel("屏译设置")
-        title.setStyleSheet("font-size:20px;font-weight:700;")
+        title = QLabel("屏译设置", objectName="dialogTitle")
         lay.addWidget(title)
         tip = QLabel("本地识别屏幕；只有文字会发往你配置的翻译服务。")
-        tip.setStyleSheet("color:#aab6d3;padding-bottom:5px;")
+        tip.setStyleSheet(f"color:{MUTED};padding-bottom:5px;")
         lay.addWidget(tip)
         tabs = QTabWidget(self)
         lay.addWidget(tabs, 1)
@@ -77,10 +65,11 @@ class SettingsDialog(QDialog):
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel, self)
         buttons.button(QDialogButtonBox.Save).setText("保存")
+        buttons.button(QDialogButtonBox.Save).setObjectName("primary")
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         self.lbl_save = QLabel("")
         self.lbl_save.setWordWrap(True)
-        self.lbl_save.setStyleSheet("color:#ffdaab;")
+        self.lbl_save.setStyleSheet(f"color:{WARN};")
         lay.addWidget(self.lbl_save)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
@@ -114,7 +103,7 @@ class SettingsDialog(QDialog):
             "Key 用 Windows DPAPI 加密后保存在 config.json，不写入日志。"
         )
         tip.setWordWrap(True)
-        tip.setStyleSheet("color:#aab6d3; font-size:12px;")
+        tip.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         form.addRow("", tip)
         return page
 
@@ -210,7 +199,7 @@ class SettingsDialog(QDialog):
             "若捕获区域全黑，说明该窗口有硬件加速保护，请改用其它窗口。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
+        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         box.addWidget(hint)
         box.addStretch(1)
         return page
@@ -242,7 +231,7 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cb_click)
 
         hint = QLabel("悬浮条可以直接拖动；右下角拖拽改大小。")
-        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
+        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         form.addRow("", hint)
         return page
 
@@ -258,7 +247,7 @@ class SettingsDialog(QDialog):
         form.addRow("跳到输入框", self.ed_hk_focus)
         form.addRow("显示 / 隐藏", self.ed_hk_toggle)
         hint = QLabel("格式如 Ctrl+Alt+R。修改后需要重启程序生效。")
-        hint.setStyleSheet("color:#aab6d3; font-size:12px;")
+        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
         form.addRow("", hint)
         return page
 
@@ -319,7 +308,7 @@ class SettingsDialog(QDialog):
         entered = self.ed_key.text().strip()
         settings.api_key = entered or get_api_key(cfg) or ""
         if not settings.api_key:
-            self.lbl_ping.setStyleSheet("color:#c0392b;")
+            self.lbl_ping.setStyleSheet(f"color:{BAD};")
             self.lbl_ping.setText("请先填写 API Key")
             return
         self.btn_ping.setEnabled(False)
@@ -337,7 +326,7 @@ class SettingsDialog(QDialog):
 
     def _on_ping_done(self, ok: bool, message: str) -> None:
         self.btn_ping.setEnabled(True)
-        color = "#1a7f37" if ok else "#c0392b"
+        color = GOOD if ok else BAD
         self.lbl_ping.setStyleSheet(f"color:{color};")
         self.lbl_ping.setText(message)
 
