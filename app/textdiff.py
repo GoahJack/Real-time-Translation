@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import re
 from dataclasses import dataclass, field
 
 _SENTENCE_END = set(".!?:;。！？：；…\"'”』）)]}】")
@@ -140,6 +141,13 @@ def plan_update(old: list[str], new: list[str], jitter_ratio: float = 0.9) -> Up
 
     changed_new = new[k:]
     if len(changed_new) <= 2:
+        if k == 0:
+            # One or two visible lines are common when a window scrolls. A
+            # completely unrelated short viewport isn't an edit of the tail.
+            a, b = old[0].strip(), new[0].strip()
+            if not (b.startswith(a) or a.startswith(b) or
+                    difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() >= 0.68):
+                return UpdatePlan("reset", 0, list(new))
         return UpdatePlan("tail", k, list(changed_new))
 
     ratio = difflib.SequenceMatcher(
@@ -148,6 +156,69 @@ def plan_update(old: list[str], new: list[str], jitter_ratio: float = 0.9) -> Up
     if ratio >= jitter_ratio:
         return UpdatePlan("none")
     return UpdatePlan("reset", 0, list(new))
+
+
+def _fold_layout(text: str) -> str:
+    # Only ignore layout whitespace. Punctuation, case and numbers can change
+    # the meaning of a command, version, or reply.
+    return " ".join(text.split())
+
+
+def _has_context(text: str) -> bool:
+    words = re.findall(r"\w+", text)
+    return ((len(words) >= 4 and len(text) >= 18)
+            or sum("\u4e00" <= char <= "\u9fff" for char in text) >= 9)
+
+
+def _word_char(char: str) -> bool:
+    return (char.isalnum() and not "\u4e00" <= char <= "\u9fff") or char == "_"
+
+
+def _contains_fragment(original: str, fragment: str) -> bool:
+    at = original.find(fragment)
+    while at >= 0:
+        end = at + len(fragment)
+        if (at == 0 or not (_word_char(original[at - 1]) and _word_char(fragment[0]))) and (
+            end == len(original) or not (_word_char(original[end]) and _word_char(fragment[-1]))
+        ):
+            return True
+        at = original.find(fragment, at + 1)
+    return False
+
+
+def known_line_indices(lines: list[str], rows: list[dict], *, allow_clipped: bool) -> set[int]:
+    """Conservatively identify OCR lines already represented in readable subtitles.
+
+    Overlapping screens or changed wraps need not generate another request.
+    Short acknowledgements on their own aren't evidence of repeated context.
+    """
+    originals = []
+    exact_lines = set()
+    for row in rows[-96:]:
+        if not row.get("dst") or not row.get("src"):
+            continue
+        src = row["src"]
+        originals.append(_fold_layout(src))
+        exact_lines.update(_fold_layout(line) for line in src.splitlines() if line.strip())
+    if not originals:
+        return set()
+    canonical = [_fold_layout(line) for line in lines]
+    covered = set()
+    for i, line in enumerate(canonical):
+        if not line or i in covered:
+            continue
+        if _has_context(line) and (line in exact_lines or (
+            allow_clipped and any(_contains_fragment(src, line) for src in originals)
+        )):
+            covered.add(i)
+        elif allow_clipped:
+            # A run of small wrapped lines can collectively be unambiguous.
+            for end in range(min(len(canonical), i + 4), i + 1, -1):
+                piece = " ".join(canonical[i:end])
+                if _has_context(piece) and any(_contains_fragment(src, piece) for src in originals):
+                    covered.update(range(i, end))
+                    break
+    return covered
 
 
 # --------------------------------------------------------------------------- #
@@ -182,9 +253,10 @@ class SegmentBuffer:
         self.rows = keep
         return effective
 
-    def add(self, start: int, lines: list[str]) -> int:
+    def add(self, start: int, lines: list[str], *, count: int | None = None) -> int:
         self.rows.append(
-            {"start": int(start), "count": len(lines), "src": "\n".join(lines), "dst": ""}
+            {"start": int(start), "count": len(lines) if count is None else count,
+             "src": "\n".join(lines), "dst": ""}
         )
         self._trim()
         return len(self.rows) - 1

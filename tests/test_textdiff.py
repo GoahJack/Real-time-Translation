@@ -170,3 +170,17 @@ def test_buffer_trim_keeps_tail():
         buf.add(index, [f"line{index}"])
     assert len(buf) == 3
     assert buf.rows[-1]["src"] == "line4"
+
+
+def test_known_lines_detect_cropping_and_changed_wrap_but_preserve_new_content():
+    from app.textdiff import known_line_indices
+
+    history = [{"src": "The deployment checklist describes every required verification step.\nConfirm the server is running release 17.\nYes.", "dst": "已完成"}]
+    lines = ["checklist describes every", "required verification step.", "Confirm the server is running release 18.", "Yes."]
+    assert known_line_indices(lines, history, allow_clipped=True) == {0, 1}
+    assert known_line_indices(["deployment checklist describes every required verification step"], history,
+                              allow_clipped=True) == {0}
+    assert not known_line_indices(["ployment checklist describes every required verification step"], history,
+                                 allow_clipped=True)
+    assert not known_line_indices(["deployment checklist describes every required verification step"],
+                                 [{"src": history[0]["src"], "dst": ""}], allow_clipped=True)

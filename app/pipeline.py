@@ -13,7 +13,7 @@ from .capture import CaptureError, RegionCapturer, signature, signature_diff
 from .config import get, get_api_key
 from .ocr import create_engine
 from .paragraphs import marker_payload, pair_translation, plain_translation, source_units
-from .textdiff import SegmentBuffer, normalize_ocr_lines, plan_update
+from .textdiff import SegmentBuffer, known_line_indices, normalize_ocr_lines, plan_update
 from .translate import ApiSettings, AuthError, Cancelled, PermanentError, TranslateError, Translator
 from .winutil import window_region
 
@@ -333,21 +333,43 @@ class Pipeline(QObject):
             if plan.mode == "none":
                 self._idle()
                 return
+            committed = self._display_snapshot()
+            changed = lines[plan.start:]
+            known = known_line_indices(changed, committed, allow_clipped=True)
+            if len(known) == len(changed):
+                # Scrolling back must not replace the active cursor or produce
+                # another card. Keep the most recently translated view intact.
+                self.notice.emit("")
+                self._idle()
+                return
             staged = SegmentBuffer(self.buffer.max_rows)
             staged.rows = self.buffer.snapshot()
             start = plan.start
-            if plan.mode == "reset":
+            mode = plan.mode
+            if mode == "tail" and known:
+                # A scrolling frame with only one or two changed lines can
+                # look like a tail revision. Don't erase the readable batch
+                # or resend its unchanged prefix in this mixed case.
+                mode = "reset"
+            if mode == "reset":
                 staged.reset()
-                start = 0
-            elif plan.mode == "tail":
+            elif mode == "tail":
                 start = staged.truncate_at(plan.start)
             pending_lines = lines[start:]
+            line_count = len(pending_lines)
+            if known:
+                fresh = [i for i in range(len(pending_lines)) if i not in known]
+                pending_lines = [
+                    ("\n" if j and i != fresh[j-1] + 1 else "") + pending_lines[i]
+                    for j, i in enumerate(fresh)
+                ]
+                start += fresh[0]
+                line_count = fresh[-1] - fresh[0] + 1
             units = source_units(pending_lines) if get(self.cfg, "ui.paragraph_cards", True) else []
             tagged_text = marker_payload(units) if len(units) > 1 else ""
             tagged = bool(tagged_text)
             request_text = tagged_text or "\n".join(pending_lines)
-            idx = staged.add(start, pending_lines)
-            committed = self._display_snapshot()
+            idx = staged.add(start, pending_lines, count=line_count)
             if not committed:
                 self.rows_updated.emit([dict(staged.rows[idx], pending=True)])
             self._set_state(STATE_WORKING, "正在翻译")
@@ -372,7 +394,7 @@ class Pipeline(QObject):
                     # Replacement text can overlap an already readable card.
                     # Keep that card intact until the new version is complete.
                     # On an append/reset, start showing new text only once it arrives.
-                    if pending["dst"].strip() and (not committed or plan.mode != "tail"):
+                    if pending["dst"].strip() and (not committed or mode != "tail"):
                         self.rows_updated.emit(committed + [dict(pending, pending=True)])
 
         t = time.perf_counter()
@@ -387,7 +409,7 @@ class Pipeline(QObject):
             if not self._valid(generation):
                 return
             staged.set_dst(idx, out, cards=cards)
-            if plan.mode == "reset":
+            if mode == "reset":
                 self._remember_previous_view(staged)
             self.buffer = staged
             self._last_lines = lines

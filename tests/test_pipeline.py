@@ -132,3 +132,48 @@ def test_paragraph_translation_uses_one_stream_and_falls_back(qapp, fake_api, mo
         assert ("[[TT:1]]" in requests[0]) == (mode != "off")
     finally:
         pipeline.stop()
+
+
+def test_viewport_revisit_skips_clipped_history_and_translates_only_unseen_lines(qapp, fake_api, monkeypatch):
+    import demo.fake_api as service
+
+    cfg = _cfg(fake_api)
+    set_(cfg, "ui.paragraph_cards", False)
+    pipeline = Pipeline(cfg)
+    pipeline._paused = False
+    monkeypatch.setattr(pipeline, "_recognize", lambda lines, *_: lines)
+    requests, batches = [], []
+    pipeline.rows_updated.connect(batches.append)
+
+    def reply(source):
+        requests.append(source)
+        return "Translation %s" % len(requests)
+
+    monkeypatch.setattr(service, "translate_block", reply)
+
+    def see(*lines):
+        pipeline._process(pipeline._generation, list(lines), pipeline._engine_cfg)
+
+    initial = "The deployment checklist describes every required verification step."
+    current = "Finally the summary records reproducible evidence for each fix."
+    clipped = "checklist describes every required verification step."
+    fresh = "Now run the additional test on Windows 11."
+    fresh2 = "Also review the logs from build 152."
+    try:
+        see(initial)
+        see(current)
+        before = list(batches)
+        see(clipped)  # Mixed-width revisit, already translated as part of initial.
+        assert batches == before and pipeline._last_lines == [current]
+        assert requests == [initial, current]
+        see(clipped, fresh)  # A two-line scroll can otherwise look like a tail revision.
+        assert requests == [initial, current, fresh]
+        assert pipeline.buffer.rows[0]["start"] == 1
+        see(clipped, fresh, fresh2)
+        assert requests == [initial, current, fresh, fresh2]
+        see("Now run the additional test on Windows 12.")
+        assert requests[-1] == "Now run the additional test on Windows 12."
+        assert pipeline._translator.request_count == len(requests) == 5
+        assert initial in [row["src"] for row in batches[-1]]
+    finally:
+        pipeline.stop()
