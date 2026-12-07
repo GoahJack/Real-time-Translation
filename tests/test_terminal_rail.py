@@ -7,6 +7,8 @@ from PySide6.QtWidgets import QAbstractSlider
 from app.config import get, load, set_
 from app.pipeline import Pipeline
 from app.ui.overlay import DEFAULT_SIZE, MIN_WIDTH, Overlay
+from app.ui.settings import SettingsDialog
+from app.ui.theme import PAPER, themed
 
 
 def rail(qapp):
@@ -186,5 +188,39 @@ def test_paper_layout_keeps_reader_controls_accessible_at_minimum_width(qapp):
         o._render([])
         assert o.empty_panel.isVisible() and not o.btn_latest.isVisible()
     finally:
+        o.close()
+        p.stop()
+
+
+def test_theme_switch_previews_then_saves_without_replacing_subtitles(qapp):
+    p, o = rail(qapp)
+    dialog = SettingsDialog(o.cfg)
+    dialog.config_changed.connect(o.apply_config)
+    try:
+        assert get(load(), "ui.theme") == "paper"
+        o._render([dict(src="English", dst="原有译文")])
+        o.btn_reader.click()
+        card = o._cards[0]
+        config = dialog.cb_theme
+        config.setCurrentIndex(config.findData("dark"))
+        assert themed(PAPER, "dark") in dialog.styleSheet()
+        assert PAPER in o.styleSheet() and get(load(), "ui.theme") == "paper"
+        dialog._save()
+        assert get(load(), "ui.theme") == "dark"
+        assert themed(PAPER, "dark") in o.styleSheet()
+        assert o._cards[0] is card and card.target.text() == "原有译文"
+        assert o.btn_reader.isChecked() and p._translator.request_count == 0
+
+        restored = SettingsDialog(load())
+        restored.config_changed.connect(o.apply_config)
+        assert restored.cb_theme.currentData() == "dark"
+        restored.cb_theme.setCurrentIndex(restored.cb_theme.findData("paper"))
+        restored.reject()
+        assert o.theme == "dark" and get(load(), "ui.theme") == "dark"
+
+        restored._save()
+        assert o.theme == "paper" and get(load(), "ui.theme") == "paper"
+    finally:
+        dialog.close()
         o.close()
         p.stop()

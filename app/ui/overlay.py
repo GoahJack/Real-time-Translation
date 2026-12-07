@@ -14,7 +14,10 @@ from PySide6.QtWidgets import (
 from ..config import get, get_api_key, save_partial, set_
 from ..pipeline import STATE_ERROR, STATE_IDLE, STATE_MONITORING, STATE_NOKEY, STATE_PAUSED, STATE_WORKING
 from ..winutil import exclude_from_capture, hwnd_of, set_click_through
-from .theme import ACCENT, ACCENT_SOFT, BAD, CONTROLS, GOOD, LINE, MUTED, PAPER, SURFACE, TINT, TITLE_FONT, WARN
+from .theme import (
+    ACCENT, ACCENT_SOFT, BAD, CONTROLS, GOOD, LINE, MUTED, PAPER, SURFACE, TINT,
+    TITLE_FONT, WARN, theme_name, themed,
+)
 
 MIN_WIDTH, MIN_HEIGHT, BAR_HEIGHT = 332, 350, 54
 DEFAULT_SIZE = (376, 550)
@@ -73,9 +76,9 @@ class SegmentCard(QFrame):
         lay.addWidget(self.source)
         self.value = None
 
-    def set_row(self, row, show_original, font_size, latest=False):
+    def set_row(self, row, show_original, font_size, latest=False, theme="paper"):
         src, dst = row.get("src", ""), row.get("dst", "")
-        value = (src, dst, show_original, font_size, latest)
+        value = (src, dst, show_original, font_size, latest, theme)
         if self.value == value:
             return
         self.value = value
@@ -85,7 +88,7 @@ class SegmentCard(QFrame):
             self.style().polish(self)
         self.source.setText(src)
         self.source.setVisible(bool(src) and show_original)
-        self.target.setStyleSheet(f"font-size:{font_size}px;" + ("" if dst else f"color:{MUTED};"))
+        self.target.setStyleSheet(themed(f"font-size:{font_size}px;" + ("" if dst else f"color:{MUTED};"), theme))
         self.target.setText(dst or "正在翻译…")
 
 
@@ -115,7 +118,7 @@ class Overlay(QWidget):
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setWindowTitle("终端字幕 · 屏译")
-        self.setStyleSheet(STYLE)
+        self.theme = None
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -288,6 +291,10 @@ class Overlay(QWidget):
 
     def apply_config(self, cfg):
         self.cfg = cfg
+        theme = theme_name(get(cfg, "ui.theme"))
+        if theme != self.theme:
+            self.theme = theme
+            self.setStyleSheet(themed(STYLE, theme))
         self._key_present = bool(get_api_key(cfg))
         self.banner.setVisible(not self._key_present)
         self.setWindowOpacity(max(.45, min(1.0, float(get(cfg, "ui.opacity", .94)))))
@@ -373,7 +380,7 @@ class Overlay(QWidget):
         if state == STATE_WORKING and message:
             text = message.replace("正在", "")
         self.status.setText("● " + text)
-        self.status.setStyleSheet(f"color:{color};font-weight:600;")
+        self.status.setStyleSheet(themed(f"color:{color};font-weight:600;", self.theme))
         if not self.pipeline.has_source:
             control = "开始"
         else:
@@ -501,7 +508,7 @@ class Overlay(QWidget):
             size = max(12, min(32, int(get(self.cfg, "ui.font_size", 16))))
             dual = bool(get(self.cfg, "ui.show_original", True))
             for i, (card, row) in enumerate(zip(self._cards, visible)):
-                card.set_row(row, dual, size, i == len(visible) - 1)
+                card.set_row(row, dual, size, i == len(visible) - 1, self.theme)
             if not self._follow:
                 sb.setValue(previous)
         finally:

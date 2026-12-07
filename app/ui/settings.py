@@ -29,7 +29,7 @@ from .. import __version__
 from ..config import config_dir, config_path, get, get_api_key, set_, set_api_key, save
 from ..translate import ApiSettings, Translator
 from ..winutil import enum_visible_windows
-from .theme import BAD, DIALOG, GOOD, MUTED, WARN
+from .theme import BAD, DIALOG, GOOD, MUTED, WARN, theme_name, themed
 
 
 class SettingsDialog(QDialog):
@@ -43,7 +43,8 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("屏译 · 设置")
         self.setMinimumWidth(575)
-        self.setStyleSheet(DIALOG)
+        self._themed_labels = []
+        self._ping_color = MUTED
         self.cfg = copy.deepcopy(cfg)
         self._ping_done.connect(self._on_ping_done)
 
@@ -52,7 +53,7 @@ class SettingsDialog(QDialog):
         title = QLabel("屏译设置", objectName="dialogTitle")
         lay.addWidget(title)
         tip = QLabel("本地识别屏幕；只有文字会发往你配置的翻译服务。")
-        tip.setStyleSheet(f"color:{MUTED};padding-bottom:5px;")
+        self._themed_labels.append((tip, f"color:{MUTED};padding-bottom:5px;"))
         lay.addWidget(tip)
         tabs = QTabWidget(self)
         lay.addWidget(tabs, 1)
@@ -69,11 +70,24 @@ class SettingsDialog(QDialog):
         buttons.button(QDialogButtonBox.Cancel).setText("取消")
         self.lbl_save = QLabel("")
         self.lbl_save.setWordWrap(True)
-        self.lbl_save.setStyleSheet(f"color:{WARN};")
+        self._themed_labels.append((self.lbl_save, f"color:{WARN};"))
         lay.addWidget(self.lbl_save)
         buttons.accepted.connect(self._save)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        self.cb_theme.currentIndexChanged.connect(self._preview_theme)
+        self._preview_theme()
+
+    def _preview_theme(self) -> None:
+        name = theme_name(self.cb_theme.currentData())
+        self.setStyleSheet(themed(DIALOG, name))
+        for label, style in self._themed_labels:
+            label.setStyleSheet(themed(style, name))
+        self.lbl_ping.setStyleSheet(themed(f"color:{self._ping_color};", name))
+
+    def _set_ping_style(self, color: str) -> None:
+        self._ping_color = color
+        self.lbl_ping.setStyleSheet(themed(f"color:{color};", theme_name(self.cb_theme.currentData())))
 
     # ------------------------------------------------------------------ #
     def _tab_api(self) -> QWidget:
@@ -103,7 +117,7 @@ class SettingsDialog(QDialog):
             "Key 用 Windows DPAPI 加密后保存在 config.json，不写入日志。"
         )
         tip.setWordWrap(True)
-        tip.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self._themed_labels.append((tip, f"color:{MUTED}; font-size:12px;"))
         form.addRow("", tip)
         return page
 
@@ -199,7 +213,7 @@ class SettingsDialog(QDialog):
             "若捕获区域全黑，说明该窗口有硬件加速保护，请改用其它窗口。"
         )
         hint.setWordWrap(True)
-        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self._themed_labels.append((hint, f"color:{MUTED}; font-size:12px;"))
         box.addWidget(hint)
         box.addStretch(1)
         return page
@@ -207,6 +221,13 @@ class SettingsDialog(QDialog):
     def _tab_ui(self) -> QWidget:
         page = QWidget()
         form = QFormLayout(page)
+
+        self.cb_theme = QComboBox()
+        self.cb_theme.setAccessibleName("界面主题")
+        self.cb_theme.addItem("暖白 · 陶土橙", "paper")
+        self.cb_theme.addItem("深色 · 靛蓝", "dark")
+        self.cb_theme.setCurrentIndex(self.cb_theme.findData(theme_name(get(self.cfg, "ui.theme"))))
+        form.addRow("界面主题", self.cb_theme)
 
         self.sl_opacity = QSlider(Qt.Horizontal)
         self.sl_opacity.setRange(50, 100)
@@ -231,7 +252,7 @@ class SettingsDialog(QDialog):
         form.addRow("", self.cb_click)
 
         hint = QLabel("悬浮条可以直接拖动；右下角拖拽改大小。")
-        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self._themed_labels.append((hint, f"color:{MUTED}; font-size:12px;"))
         form.addRow("", hint)
         return page
 
@@ -247,7 +268,7 @@ class SettingsDialog(QDialog):
         form.addRow("跳到输入框", self.ed_hk_focus)
         form.addRow("显示 / 隐藏", self.ed_hk_toggle)
         hint = QLabel("格式如 Ctrl+Alt+R。修改后需要重启程序生效。")
-        hint.setStyleSheet(f"color:{MUTED}; font-size:12px;")
+        self._themed_labels.append((hint, f"color:{MUTED}; font-size:12px;"))
         form.addRow("", hint)
         return page
 
@@ -308,10 +329,11 @@ class SettingsDialog(QDialog):
         entered = self.ed_key.text().strip()
         settings.api_key = entered or get_api_key(cfg) or ""
         if not settings.api_key:
-            self.lbl_ping.setStyleSheet(f"color:{BAD};")
+            self._set_ping_style(BAD)
             self.lbl_ping.setText("请先填写 API Key")
             return
         self.btn_ping.setEnabled(False)
+        self._set_ping_style(MUTED)
         self.lbl_ping.setText("测试中…")
 
         def run() -> None:
@@ -327,7 +349,7 @@ class SettingsDialog(QDialog):
     def _on_ping_done(self, ok: bool, message: str) -> None:
         self.btn_ping.setEnabled(True)
         color = GOOD if ok else BAD
-        self.lbl_ping.setStyleSheet(f"color:{color};")
+        self._set_ping_style(color)
         self.lbl_ping.setText(message)
 
     # ------------------------------------------------------------------ #
@@ -350,6 +372,7 @@ class SettingsDialog(QDialog):
         set_(cfg, "ocr.scale", float(self.sp_scale.value()))
         set_(cfg, "ocr.min_score", float(self.sp_score.value()))
         set_(cfg, "ocr.threads", int(self.sp_threads.value()))
+        set_(cfg, "ui.theme", theme_name(self.cb_theme.currentData()))
         set_(cfg, "ui.opacity", round(self.sl_opacity.value() / 100.0, 2))
         set_(cfg, "ui.font_size", int(self.sp_font.value()))
         set_(cfg, "ui.show_original", bool(self.cb_src.isChecked()))

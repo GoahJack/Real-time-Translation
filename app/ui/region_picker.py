@@ -6,6 +6,8 @@ from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
+from .theme import themed
+
 
 class RegionPicker(QWidget):
     selection_cancelled = Signal()
@@ -19,6 +21,7 @@ class RegionPicker(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, False)
         self.setCursor(Qt.CrossCursor)
         self.setWindowTitle("选择翻译区域")
+        self.theme = "paper"
         self._origin: QPoint | None = None
         self._sel = QRect()
         self._shots: list[tuple[QRect, object]] = []
@@ -58,7 +61,7 @@ class RegionPicker(QWidget):
             for rect, pixmap in self._shots:
                 painter.drawPixmap(rect, pixmap)
             painter.restore()
-            pen = QPen(QColor("#e7a68b"))
+            pen = QPen(QColor(themed("#e7a68b", self.theme)))
             pen.setWidth(2)
             painter.setPen(pen)
             painter.drawRect(self._sel.adjusted(0, 0, -1, -1))
@@ -67,7 +70,7 @@ class RegionPicker(QWidget):
             painter.setPen(QColor(255, 255, 255))
             painter.drawText(self._sel.adjusted(6, 6, -6, -6), Qt.AlignLeft | Qt.AlignTop, label)
 
-        painter.setPen(QColor("#fff3e8"))
+        painter.setPen(QColor(themed("#fff3e8", self.theme)))
         painter.drawText(
             self.rect().adjusted(0, 24, 0, 0),
             Qt.AlignHCenter | Qt.AlignTop,

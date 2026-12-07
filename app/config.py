@@ -38,6 +38,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "threads": 2,
     },
     "ui": {
+        "theme": "paper",
         "opacity": 0.92,
         "font_size": 16,
         "show_original": True,

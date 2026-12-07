@@ -10,17 +10,20 @@ from PySide6.QtGui import QGuiApplication, QImage, QPixmap
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
 
 
-from .theme import CONTROLS, MUTED, SURFACE
+from .theme import CONTROLS, MUTED, SURFACE, themed
 
 
 class CapturePreviewDialog(QDialog):
+    def set_theme(self, name: str) -> None:
+        self.setStyleSheet(themed(CONTROLS, name))
+        self.image.setStyleSheet(themed(f"background:{SURFACE}; color:{MUTED};", name))
+
     _ready = Signal(object, list, str)
 
     def __init__(self, pipeline, parent=None):
         super().__init__(parent)
         self.pipeline = pipeline
         self.setWindowTitle("屏译 · 捕获自检")
-        self.setStyleSheet(CONTROLS)
         self.resize(760, 540)
         self._active = True
         self.finished.connect(self._close)
@@ -41,7 +44,7 @@ class CapturePreviewDialog(QDialog):
         self.image = QLabel("等待画面")
         self.image.setAlignment(Qt.AlignCenter)
         self.image.setMinimumHeight(210)
-        self.image.setStyleSheet(f"background:{SURFACE}; color:{MUTED};")
+        self.set_theme("paper")
         layout.addWidget(self.image, 3)
         self.text = QPlainTextEdit(readOnly=True)
         self.text.setPlaceholderText("识别出的原文只显示在这里，不会发送给翻译服务。")

@@ -1,5 +1,10 @@
 """Warm paper palette shared by the subtitle rail and companion windows."""
 
+import re
+from functools import lru_cache
+
+_COLOR_TOKEN = re.compile(r"#[0-9a-f]{6}\b")
+
 PAPER = "#faf8f4"
 SURFACE = "#fffefa"
 INK = "#292620"
@@ -52,3 +57,50 @@ QTabBar::tab {{ background:{TINT}; padding:8px 16px; color:{MUTED}; border:1px s
 QTabBar::tab:selected {{ background:{SURFACE}; color:{ACCENT}; border-color:{LINE}; font-weight:650; }}
 QComboBox QAbstractItemView {{ background:{SURFACE}; color:{INK}; selection-background-color:{ACCENT_SOFT}; selection-color:{INK}; }}
 """
+
+# Recolor the same layout so switching keeps the controls, dimensions and
+# history in place. Match whole color tokens in one pass (no chained swaps).
+_DARK_COLORS = {
+    PAPER: "#14192b",
+    SURFACE: "#202943",
+    INK: "#edf2ff",
+    MUTED: "#b6c0e0",
+    LINE: "#3c4769",
+    TINT: "#293552",
+    ACCENT: "#d4cbff",
+    ACCENT_HOVER: "#e2d9ff",
+    ACCENT_SOFT: "#41365f",
+    GOOD: "#8de0c1",
+    WARN: "#ffd6a1",
+    BAD: "#ffafa6",
+    "#e7e0d7": "#38466a",
+    "#766e64": "#a9b2d6",
+    "#f0ede8": "#262f49",
+    "#e7e1d8": "#36415d",
+    "#fffdf9": "#251b46",
+    "#61301f": "#7563a9",
+    "#8f877b": "#8b97b0",
+    "#e8c9b8": "#64568d",
+    "#b9afa1": "#536184",
+    "#74351f": "#eee8ff",
+    "#cbc2b5": "#3c4769",
+    "#d9cfc2": "#39476b",
+    "#743b24": "#ffe0b2",
+    "#473d33": "#ddf8ee",
+    "#78351d": "#e6ddff",
+    "#d9a994": "#7563a9",
+    "#e2c0ae": "#7b6759",
+    "#e7a68b": "#ccbeff",
+    "#fff3e8": "#ebeef5",
+}
+
+
+def theme_name(value) -> str:
+    return "dark" if value == "dark" else "paper"
+
+
+@lru_cache(maxsize=32)
+def themed(style: str, name: str) -> str:
+    if name != "dark":
+        return style
+    return _COLOR_TOKEN.sub(lambda match: _DARK_COLORS.get(match.group(), match.group()), style)

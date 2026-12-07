@@ -6,35 +6,38 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from .theme import ACCENT, CONTROLS, SURFACE
+from .theme import ACCENT, CONTROLS, themed
 
 
-def app_icon() -> QIcon:
+def app_icon(theme: str = "paper") -> QIcon:
     pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap)
     painter.setRenderHint(QPainter.Antialiasing, True)
     painter.setPen(Qt.NoPen)
-    painter.setBrush(QColor(ACCENT))
+    painter.setBrush(QColor(themed(ACCENT, theme)))
     painter.drawRoundedRect(3, 3, 58, 58, 15, 15)
     font = QFont("Microsoft YaHei UI")
     font.setPixelSize(36)
     font.setBold(True)
     painter.setFont(font)
-    painter.setPen(QColor(SURFACE))
+    painter.setPen(QColor(themed("#fffdf9", theme)))
     painter.drawText(pixmap.rect(), Qt.AlignCenter, "译")
     painter.end()
     return QIcon(pixmap)
 
 
 class Tray(QSystemTrayIcon):
+    def set_theme(self, name: str) -> None:
+        self.setIcon(app_icon(name))
+        self._menu.setStyleSheet(themed(CONTROLS, name))
+
     def __init__(self, overlay, pipeline, parent=None) -> None:
         super().__init__(app_icon(), parent)
         self.overlay = overlay
         self.pipeline = pipeline
         self.setToolTip("屏译 Timely Translation")
         menu = QMenu()
-        menu.setStyleSheet(CONTROLS)
 
         self.act_toggle = menu.addAction("显示 / 隐藏")
         self.act_toggle.triggered.connect(self._toggle_window)
@@ -51,6 +54,7 @@ class Tray(QSystemTrayIcon):
         self.act_quit = menu.addAction("退出")
         self.act_quit.triggered.connect(self._quit)
         self._menu = menu
+        self.set_theme("paper")
         self.setContextMenu(menu)
         self.activated.connect(self._on_activated)
 

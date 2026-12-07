@@ -19,6 +19,7 @@ from .ui.preview import CapturePreviewDialog
 from .ui.region_picker import RegionPicker
 from .ui.settings import SettingsDialog
 from .ui.tray import Tray, app_icon
+from .ui.theme import theme_name
 
 
 # 默认热键被其它程序占用时的备用组合（同一动作的第二选择）
@@ -57,7 +58,6 @@ class App:
         self.qt = QApplication(argv or sys.argv)
         self.qt.setQuitOnLastWindowClosed(False)
         self.qt.setApplicationName("Timely Translation")
-        self.qt.setWindowIcon(app_icon())
 
         self.cfg = load()
         self.pipeline = Pipeline(self.cfg)
@@ -67,6 +67,7 @@ class App:
         self.hotkeys = HotkeyManager()
         self.settings_dialog: SettingsDialog | None = None
         self.preview_dialog: CapturePreviewDialog | None = None
+        self._apply_theme()
 
         self._wire()
         self.overlay.show()
@@ -163,6 +164,7 @@ class App:
             self.hotkeys.last_errors.clear()
             self._install_hotkeys()
         self.overlay.apply_config(cfg)
+        self._apply_theme()
         try:
             self.overlay.set_click_through(bool(get(cfg, "ui.click_through", False)))
         except Exception:  # noqa: BLE001
@@ -179,11 +181,20 @@ class App:
         if start_paused or not self.pipeline.paused:
             self.pipeline.start()
 
+    def _apply_theme(self) -> None:
+        name = theme_name(get(self.cfg, "ui.theme"))
+        self.qt.setWindowIcon(app_icon(name))
+        self.tray.set_theme(name)
+        self.picker.theme = name
+        if self.preview_dialog is not None:
+            self.preview_dialog.set_theme(name)
+
     def open_preview(self) -> None:
         if self.preview_dialog is not None:
             self.preview_dialog.raise_()
             return
         dialog = CapturePreviewDialog(self.pipeline, None)
+        dialog.set_theme(theme_name(get(self.cfg, "ui.theme")))
         self.preview_dialog = dialog
         dialog.finished.connect(self._preview_closed)
         dialog.show()
