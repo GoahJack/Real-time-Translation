@@ -18,6 +18,11 @@ if user32 is not None:
     user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
     user32.SetWindowLongPtrW.restype = ctypes.c_longlong
     user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_longlong]
+    user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int,
+                                    ctypes.c_int, ctypes.c_int, wintypes.UINT]
+    user32.SetWindowPos.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
 
 
 def enable_dpi_awareness() -> None:
@@ -109,6 +114,8 @@ def window_region(title: str) -> tuple[int, int, int, int]:
     hwnd = find_window(title)
     if not hwnd:
         raise LookupError(f"找不到标题含“{title}”的窗口")
+    if user32.IsIconic(hwnd):
+        raise LookupError(f"窗口已最小化：{title}")
     rect = window_rect(hwnd)
     if not rect:
         raise LookupError(f"无法读取窗口位置：{title}")
@@ -127,3 +134,13 @@ def exclude_from_capture(hwnd: int) -> bool:
     fn.argtypes = [wintypes.HWND, wintypes.DWORD]
     fn.restype = wintypes.BOOL
     return bool(fn(hwnd, 0x00000011))
+
+
+def position_outline_edge(hwnd: int, rect: tuple[int, int, int, int], *, fallback) -> bool:
+    """Position an unfocusable outline edge by physical screen pixels."""
+    if user32 is None:
+        fallback(*rect)
+        return True
+    HWND_TOPMOST = -1
+    SWP_NOACTIVATE, SWP_NOOWNERZORDER = 0x0010, 0x0200
+    return bool(user32.SetWindowPos(hwnd, HWND_TOPMOST, *rect, SWP_NOACTIVATE | SWP_NOOWNERZORDER))

@@ -40,6 +40,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "ui": {
         "theme": "paper",
         "paragraph_cards": True,
+        "show_capture_outline": False,
         "opacity": 0.92,
         "font_size": 16,
         "show_original": True,

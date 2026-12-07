@@ -126,10 +126,12 @@ class App:
     def start_region_pick(self) -> None:
         self._resume_after_pick = not self.pipeline.paused
         self.pipeline.set_paused(True)
+        self.overlay.capture_outline.suspend_for_picker(True)
         self.overlay.hide()
         QTimer.singleShot(120, self.picker.start)
 
     def _cancel_region_pick(self) -> None:
+        self.overlay.capture_outline.suspend_for_picker(False)
         self.overlay.show()
         if self.settings_dialog is not None:
             self.settings_dialog.show()
@@ -148,6 +150,7 @@ class App:
         self.pipeline.apply_config(self.cfg)
         self.pipeline.reset_view()
         self.overlay.apply_config(self.cfg)
+        self.overlay.capture_outline.suspend_for_picker(False)
         self.overlay.show()
         if self.settings_dialog is not None:
             self.settings_dialog.set_region(list(region))

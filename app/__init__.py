@@ -1,4 +1,4 @@
 ﻿"""Timely Translation - 实时屏幕翻译助手."""
 
-__version__ = "0.2.12"
+__version__ = "0.2.13"
 __app_name__ = "Timely Translation"

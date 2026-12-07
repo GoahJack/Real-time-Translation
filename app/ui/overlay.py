@@ -15,6 +15,7 @@ from ..config import get, get_api_key, save_partial, set_
 from ..paragraphs import display_rows
 from ..pipeline import STATE_ERROR, STATE_IDLE, STATE_MONITORING, STATE_NOKEY, STATE_PAUSED, STATE_WORKING
 from ..winutil import exclude_from_capture, hwnd_of, set_click_through
+from .capture_outline import CaptureOutline
 from .theme import (
     ACCENT, ACCENT_SOFT, BAD, CONTROLS, GOOD, LINE, MUTED, PAPER, SURFACE, TINT,
     TITLE_FONT, WARN, theme_name, themed,
@@ -190,6 +191,11 @@ class Overlay(QWidget):
         menu_button = QPushButton("更多", objectName="quiet")
         menu = QMenu(menu_button)
         menu.addAction("翻译设置", self.settings_requested.emit)
+        self.capture_outline = CaptureOutline(self)
+        self.action_capture_outline = menu.addAction("显示监听范围")
+        self.action_capture_outline.setCheckable(True)
+        self.action_capture_outline.setToolTip("标出宿主机屏幕上用于识别的区域，不影响鼠标操作")
+        self.action_capture_outline.triggered.connect(self._toggle_capture_outline)
         menu.addAction("捕获自检", self.preview_requested.emit)
         self.action_copy_screenshot = menu.addAction("复制字幕截图", self._queue_copy_screenshot)
         self.action_copy_screenshot.setToolTip("只复制当前可见的字幕窗，不截桌面或虚拟机")
@@ -342,6 +348,8 @@ class Overlay(QWidget):
 
     def apply_config(self, cfg):
         self.cfg = cfg
+        self.action_capture_outline.setChecked(bool(get(cfg, "ui.show_capture_outline", False)))
+        self.capture_outline.configure(cfg)
         self.action_paragraph_cards.setChecked(bool(get(cfg, "ui.paragraph_cards", True)))
         theme = theme_name(get(cfg, "ui.theme"))
         if theme != self.theme:
@@ -647,6 +655,13 @@ class Overlay(QWidget):
             index, fraction = restore
             self._queue_reading_anchor((self._cards[index], fraction))
 
+    def _toggle_capture_outline(self, enabled):
+        set_(self.cfg, "ui.show_capture_outline", enabled)
+        self.capture_outline.configure(self.cfg)
+        self._save_preferences("ui.show_capture_outline")
+        if enabled and not self.pipeline.has_source:
+            self._on_notice("还未设置监听范围，请先点「框选」。")
+
     def _toggle_paragraph_cards(self, enabled):
         set_(self.cfg, "ui.paragraph_cards", enabled)
         self._save_preferences("ui.paragraph_cards")
@@ -773,6 +788,7 @@ class Overlay(QWidget):
         self.quit_requested.emit()
 
     def closeEvent(self, event):
+        self.capture_outline.close()
         self._save_geometry()
         super().closeEvent(event)
 

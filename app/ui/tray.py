@@ -46,6 +46,7 @@ class Tray(QSystemTrayIcon):
         menu.addSeparator()
         self.act_region = menu.addAction("选择翻译区域…")
         self.act_region.triggered.connect(self._pick_region)
+        menu.addAction(overlay.action_capture_outline)
         self.act_settings = menu.addAction("设置…")
         self.act_settings.triggered.connect(self._open_settings)
         self.act_preview = menu.addAction("捕获自检…")
