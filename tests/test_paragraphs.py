@@ -29,7 +29,10 @@ def test_alignment_requires_exactly_one_nonempty_translation_per_marker():
     source = ["First", "Second"]
     assert marker_payload(source) == "[[TT:1]]\nFirst\n\n[[TT:2]]\nSecond"
     assert pair_translation(source, "[[TT:1]]\n第一\n[[TT:2]]\n第二") == (("First", "第一"), ("Second", "第二"))
-    for invalid in ("只有整段", "[[TT:1]]\n第一", "[[TT:2]]\n第二\n[[TT:1]]\n第一",
+    reversed_reply = "[[TT:2]]\n第二\n[[TT:1]]\n第一"
+    assert pair_translation(source, reversed_reply) == (("First", "第一"), ("Second", "第二"))
+    assert plain_translation(reversed_reply, streaming=True) == ""
+    for invalid in ("只有整段", "[[TT:1]]\n第一", "[[TT:1]]\n第一\n[[TT:1]]\n重复",
                     "[[TT:1]]\n第一\n[[TT:2]]", "前言\n[[TT:1]]\n第一\n[[TT:2]]\n第二"):
         assert not pair_translation(source, invalid)
     assert plain_translation("[[TT:1]]\n第一\n[[TT:") == "第一"

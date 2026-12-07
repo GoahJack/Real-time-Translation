@@ -12,7 +12,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from .capture import CaptureError, RegionCapturer, signature, signature_diff
 from .config import get, get_api_key
 from .ocr import create_engine
-from .paragraphs import marker_payload, pair_translation, plain_translation, source_units
+from .paragraphs import indexed_units, marker_payload, pair_translation, plain_translation
+from .reading_order import viewport_order
 from .textdiff import SegmentBuffer, known_line_indices, normalize_ocr_lines, plan_update
 from .translate import ApiSettings, AuthError, Cancelled, PermanentError, TranslateError, Translator
 from .winutil import window_region
@@ -357,19 +358,27 @@ class Pipeline(QObject):
                 start = staged.truncate_at(plan.start)
             pending_lines = lines[start:]
             line_count = len(pending_lines)
+            positions = viewport_order(lines, committed)
+            offsets = range(start, len(lines))
             if known:
                 fresh = [i for i in range(len(pending_lines)) if i not in known]
                 pending_lines = [
                     ("\n" if j and i != fresh[j-1] + 1 else "") + pending_lines[i]
                     for j, i in enumerate(fresh)
                 ]
+                offsets = [start + index for index in fresh]
                 start += fresh[0]
                 line_count = fresh[-1] - fresh[0] + 1
-            units = source_units(pending_lines) if get(self.cfg, "ui.paragraph_cards", True) else []
+            grouped = indexed_units(pending_lines) if get(self.cfg, "ui.paragraph_cards", True) else []
+            units = [text for text, _ in grouped]
             tagged_text = marker_payload(units) if len(units) > 1 else ""
             tagged = bool(tagged_text)
             request_text = tagged_text or "\n".join(pending_lines)
             idx = staged.add(start, pending_lines, count=line_count)
+            order = tuple(positions[i] for i in offsets)
+            staged.rows[idx].update(ocr_lines=tuple(pending_lines), line_order=order,
+                                    reading_order=order[0])
+            backfill = any(row.get("line_order", order)[-1] > order[0] for row in committed)
             if not committed:
                 self.rows_updated.emit([dict(staged.rows[idx], pending=True)])
             self._set_state(STATE_WORKING, "正在翻译")
@@ -394,7 +403,7 @@ class Pipeline(QObject):
                     # Replacement text can overlap an already readable card.
                     # Keep that card intact until the new version is complete.
                     # On an append/reset, start showing new text only once it arrives.
-                    if pending["dst"].strip() and (not committed or mode != "tail"):
+                    if pending["dst"].strip() and not backfill and (not committed or mode != "tail"):
                         self.rows_updated.emit(committed + [dict(pending, pending=True)])
 
         t = time.perf_counter()
@@ -402,13 +411,15 @@ class Pipeline(QObject):
                                          on_delta=delta, should_cancel=lambda: not self._valid(generation))
         cards = pair_translation(units, out) if tagged else ()
         if tagged:
-            out = plain_translation(out)
+            out = "\n\n".join(dst for _, dst in cards) if cards else plain_translation(out)
         if not out.strip():
             raise TranslateError("服务返回空译文")
         with self._lock:
             if not self._valid(generation):
                 return
             staged.set_dst(idx, out, cards=cards)
+            if cards:
+                staged.rows[idx]["card_order"] = tuple(order[i] for _, i in grouped)
             if mode == "reset":
                 self._remember_previous_view(staged)
             self.buffer = staged

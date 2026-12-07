@@ -205,3 +205,60 @@ def test_replayed_view_with_reference_digits_does_not_call_translation_again(qap
         assert pipeline._last_lines == [title, "\n" + score]
     finally:
         pipeline.stop()
+
+
+def test_scrolling_inserts_missing_heading_and_list_items_in_document_order(qapp, fake_api, monkeypatch):
+    import re
+    import demo.fake_api as service
+    from app.ui.overlay import Overlay
+
+    cfg = _cfg(fake_api)
+    pipeline = Pipeline(cfg)
+    pipeline._paused = False
+    overlay = Overlay(pipeline, cfg)
+    monkeypatch.setattr(pipeline, "_recognize", lambda lines, *_: lines)
+    frames, requests = [], []
+    pipeline.rows_updated.connect(frames.append)
+
+    heading = "# Validate the release on Windows"
+    first = "1. First inspect current system availability."
+    second = "2. Then start the Windows integration tests."
+    third = "3. Check the logs for each failed operation."
+    last = "4. Record the test evidence in the report."
+    other = "Here is an unrelated later reply about spreadsheets."
+    text = {heading: "验证 Windows 版本", first: "1. 检查系统状态", second: "2. 启动集成测试",
+            third: "3. 检查失败日志", last: "4. 记录测试结果", other: "另一条回复"}
+
+    def respond(source):
+        requests.append(source)
+        parts = re.split(r"\[\[TT:(\d+)\]\]\n", source)
+        if len(parts) == 1:
+            return text[source.strip()]
+        # Some compatible servers return complete IDs in reverse order.
+        return "\n\n".join(f"[[TT:{i}]]\n{text[part.strip()]}"
+                           for i, part in reversed(list(zip(parts[1::2], parts[2::2]))))
+
+    monkeypatch.setattr(service, "translate_block", respond)
+
+    def see(*lines):
+        pipeline._process(pipeline._generation, list(lines), pipeline._engine_cfg)
+
+    def rendered():
+        return [card.target.text() for card in overlay._cards]
+
+    try:
+        see(first, "\n" + third, "\n" + last)
+        assert rendered() == [text[key] for key in (first, third, last)]
+        see(other)
+        before = len(frames)
+        see(heading, "\n" + first, "\n" + second, "\n" + third)
+        assert rendered() == [text[key] for key in (heading, first, second, third, last, other)]
+        assert len(frames) == before + 1  # no temporary backfill card out of order
+        assert first not in requests[-1] and third not in requests[-1]
+        assert pipeline.buffer.last_dst() == text[heading] + "\n\n" + text[second]
+        see(first, "\n" + second, "\n" + third, "\n" + last)
+        assert rendered() == [text[key] for key in (heading, first, second, third, last, other)]
+        assert len(requests) == pipeline._translator.request_count == 3
+    finally:
+        pipeline.stop()
+        overlay.close()

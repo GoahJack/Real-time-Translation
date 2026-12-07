@@ -599,8 +599,22 @@ class Overlay(QWidget):
             self._save_preferences("ui.reader_width")
 
     def _render(self, rows):
+        old_rows = self._visible_rows
         self._rows = rows
         self._visible_rows = visible = display_rows(rows, split=self.action_paragraph_cards.isChecked())
+        reading = None if self._follow else self._reading_anchor()
+        restore = None
+        if reading is not None:
+            card, fraction = reading
+            index = self._cards.index(card)
+            previous_row = old_rows[index]
+            pos = previous_row.get("reading_order")
+            if pos is not None:
+                # The widgets are reused by index. Keep the same paragraph
+                # in view when newly scanned content is inserted above it.
+                restore = next(((i, fraction) for i, row in enumerate(visible)
+                                if row.get("reading_order") == pos
+                                and row["src"] == previous_row["src"] and i != index), None)
         sb = self.scroll.verticalScrollBar()
         previous = sb.value()
         self._feed_updating = True
@@ -629,6 +643,9 @@ class Overlay(QWidget):
             self._feed_updating = False
         if self._follow:
             self._queue_tail()
+        elif restore is not None:
+            index, fraction = restore
+            self._queue_reading_anchor((self._cards[index], fraction))
 
     def _toggle_paragraph_cards(self, enabled):
         set_(self.cfg, "ui.paragraph_cards", enabled)
