@@ -112,8 +112,9 @@ def test_wide_reader_preserves_rows_and_returns_to_original_rail(qapp):
     p, o = rail(qapp)
     try:
         p.set_paused(True)
-        rows = [dict(src="An English paragraph. " * 10, dst="这是一段较长的中文译文。" * 12)
-                for _ in range(14)]
+        rows = [dict(src=f"Paragraph {i}: " + "An English paragraph. " * 10,
+                     dst=f"第 {i} 段：" + "这是一段较长的中文译文。" * 12)
+                for i in range(14)]
         o._render(rows)
         sb = o.scroll.verticalScrollBar()
         for _ in range(20):

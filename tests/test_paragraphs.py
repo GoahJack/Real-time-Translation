@@ -42,3 +42,18 @@ def test_render_limit_is_bounded_and_unsplit_batch_is_unchanged():
     assert display_rows([row], split=True, limit=5)[0]["src"] == "95"
     assert len(display_rows([row], split=True)) == 80
     assert display_rows([row], split=False) == [row]
+
+
+def test_display_deduplicates_replayed_cards_across_changed_batches_and_keeps_real_scores():
+    section = ("Reasoning: Example model edges ahead", "推理能力：示例模型略占优势")
+    sentence = ("The example model currently leads complex reasoning tests.", "示例模型目前在复杂推理测试中领先。")
+    metric = ("The model scored 93.8 in the reasoning tests.", "该模型在推理测试中得分为 93.8。")
+    price = ("The cost window now includes multiple models.", "价格区间现在包含多个模型。")
+    later = ("The model scored 94.1 in the reasoning tests.", "该模型在推理测试中得分为 94.1。")
+    old = {"src": "first OCR batch", "dst": "first batch", "cards": (section, sentence, metric, price)}
+    scrolled = {"src": "another OCR batch", "dst": "next batch", "cards": (
+        ("10", "10"), section, sentence, (metric[0] + " 7", metric[1] + " 7"), later,
+    )}
+    rendered = display_rows([old, scrolled], split=True)
+    assert [(row["src"], row["dst"]) for row in rendered] == [section, sentence, metric, price, later]
+    assert display_rows([{"src": "10", "dst": "10"}], split=True) == [{"src": "10", "dst": "10"}]

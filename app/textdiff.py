@@ -158,13 +158,25 @@ def plan_update(old: list[str], new: list[str], jitter_ratio: float = 0.9) -> Up
     return UpdatePlan("reset", 0, list(new))
 
 
-def _fold_layout(text: str) -> str:
-    # Only ignore layout whitespace. Punctuation, case and numbers can change
-    # the meaning of a command, version, or reply.
-    return " ".join(text.split())
+_DETACHED_REF = re.compile(r"(?<=[.!?。！？])[ \t]+(?:[1-9][0-9]?|\[[1-9][0-9]?\])(?=[ \t]*$)", re.M)
+_SUPERSCRIPT_REF = re.compile(r"(?<=[.!?。！？])[ \t]*[¹²³⁴⁵⁶⁷⁸⁹⁰]{1,2}(?=[ \t]*$)", re.M)
+_BARE_REF = re.compile(r"[1-9][0-9]?|\[[1-9][0-9]?\]")
 
 
-def _has_context(text: str) -> bool:
+def subtitle_key(text: str) -> str:
+    """Comparison only: ignore layout and citation-like marks after a sentence.
+
+    Keep versions, prices, decimal scores, and list numbers in the text.
+    Never rewrite the text sent to the user or the stored translation.
+    """
+    return " ".join(_SUPERSCRIPT_REF.sub("", _DETACHED_REF.sub("", text)).split())
+
+
+def is_reference_number(text: str) -> bool:
+    return bool(_BARE_REF.fullmatch(text.strip()))
+
+
+def has_subtitle_context(text: str) -> bool:
     words = re.findall(r"\w+", text)
     return ((len(words) >= 4 and len(text) >= 18)
             or sum("\u4e00" <= char <= "\u9fff" for char in text) >= 9)
@@ -192,22 +204,25 @@ def known_line_indices(lines: list[str], rows: list[dict], *, allow_clipped: boo
     Overlapping screens or changed wraps need not generate another request.
     Short acknowledgements on their own aren't evidence of repeated context.
     """
-    originals = []
+    originals = set()
     exact_lines = set()
     for row in rows[-96:]:
         if not row.get("dst") or not row.get("src"):
             continue
         src = row["src"]
-        originals.append(_fold_layout(src))
-        exact_lines.update(_fold_layout(line) for line in src.splitlines() if line.strip())
+        originals.add(subtitle_key(src))
+        exact_lines.update(subtitle_key(line) for line in src.splitlines() if line.strip())
+        # Aligned cards give us exact boundaries that don't depend on how
+        # many paragraphs happened to enter the same OCR batch.
+        exact_lines.update(subtitle_key(pair[0]) for pair in row.get("cards", ()))
     if not originals:
         return set()
-    canonical = [_fold_layout(line) for line in lines]
+    canonical = [subtitle_key(line) for line in lines]
     covered = set()
     for i, line in enumerate(canonical):
         if not line or i in covered:
             continue
-        if _has_context(line) and (line in exact_lines or (
+        if has_subtitle_context(line) and (line in exact_lines or (
             allow_clipped and any(_contains_fragment(src, line) for src in originals)
         )):
             covered.add(i)
@@ -215,9 +230,18 @@ def known_line_indices(lines: list[str], rows: list[dict], *, allow_clipped: boo
             # A run of small wrapped lines can collectively be unambiguous.
             for end in range(min(len(canonical), i + 4), i + 1, -1):
                 piece = " ".join(canonical[i:end])
-                if _has_context(piece) and any(_contains_fragment(src, piece) for src in originals):
+                if has_subtitle_context(piece) and any(_contains_fragment(src, piece) for src in originals):
                     covered.update(range(i, end))
                     break
+    # A small number is only treated as a detached citation when bracketed
+    # by confirmed repeated lines, or next to a repeated run at the crop edge.
+    for i, line in enumerate(canonical):
+        if is_reference_number(line) and (
+            {i-1, i+1} <= covered
+            or (i == 0 and {1, 2} <= covered)
+            or (i == len(canonical)-1 and {i-2, i-1} <= covered)
+        ):
+            covered.add(i)
     return covered
 
 

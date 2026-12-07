@@ -184,3 +184,17 @@ def test_known_lines_detect_cropping_and_changed_wrap_but_preserve_new_content()
                                  allow_clipped=True)
     assert not known_line_indices(["deployment checklist describes every required verification step"],
                                  [{"src": history[0]["src"], "dst": ""}], allow_clipped=True)
+
+
+def test_detached_reference_digits_do_not_defeat_known_lines_or_hide_new_values():
+    from app.textdiff import known_line_indices, subtitle_key
+
+    old = "The model scored 93.8 in the reasoning tests."
+    title = "Reasoning: Example model edges ahead"
+    rows = [{"src": title + "\n" + old, "dst": "译文"}]
+    assert subtitle_key(old + " 7") == old
+    assert subtitle_key(old + " [7]") == old
+    assert subtitle_key("The test ran for 7 seconds.") == "The test ran for 7 seconds."
+    assert known_line_indices(["10", title, old + " 7"], rows, allow_clipped=True) == {0, 1, 2}
+    assert known_line_indices([old + " 7", "The model scored 94.1 in the reasoning tests."],
+                              rows, allow_clipped=True) == {0}

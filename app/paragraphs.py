@@ -7,7 +7,10 @@ ordinary subtitle, with no follow-up request.
 from __future__ import annotations
 
 import re
+from difflib import SequenceMatcher
 from itertools import islice
+
+from .textdiff import has_subtitle_context, is_reference_number, subtitle_key
 
 _MAX_CARDS = 24
 _ITEM = re.compile(r"^\s*(?:[-*+•·▪]\s+|\d{1,3}[.)、]\s+|#{1,6}\s+|[❯⏺]\s+)")
@@ -75,6 +78,9 @@ def pair_translation(units: list[str], text: str) -> tuple[tuple[str, str], ...]
 
 
 def display_rows(rows: list[dict], *, split: bool, limit: int = 80) -> list[dict]:
+    if limit <= 0:
+        return []
+
     def latest_first():
         for row in reversed(rows):
             cards = row.get("cards") if split else None
@@ -84,4 +90,33 @@ def display_rows(rows: list[dict], *, split: bool, limit: int = 80) -> list[dict
                 for src, dst in reversed(cards):
                     yield {"src": src, "dst": dst}
 
-    return list(reversed(list(islice(latest_first(), limit))))
+    # A captured batch and its later overlap can have different boundaries.
+    # Deduplicate the visible cards as well as the OCR lines, with bounded work.
+    recent = list(reversed(list(islice(latest_first(), 3 * limit))))
+    seen_source = set()
+    seen_translation: dict[str, str] = {}
+    duplicates = set()
+    for i, row in enumerate(recent):
+        src = subtitle_key(row.get("src", ""))
+        dst = subtitle_key(row.get("dst", ""))
+        if not dst:
+            continue
+        if has_subtitle_context(src) and src in seen_source:
+            duplicates.add(i)
+            continue
+        # OCR can change a letter even when a retranslation produces the
+        # same sentence. Require matching numeric facts and close source text.
+        previous_src = seen_translation.get(dst)
+        if (previous_src and has_subtitle_context(dst) and has_subtitle_context(src)
+                and re.findall(r"\d+(?:\.\d+)?", src) == re.findall(r"\d+(?:\.\d+)?", previous_src)
+                and SequenceMatcher(None, previous_src, src).ratio() >= 0.94):
+            duplicates.add(i)
+            continue
+        if not row.get("pending"):
+            seen_source.add(src)
+            seen_translation.setdefault(dst, src)
+    for i, row in enumerate(recent):
+        if (is_reference_number(row.get("src", "")) and is_reference_number(row.get("dst", ""))
+                and ({i+1, i+2} <= duplicates or {i-1, i+1} <= duplicates or {i-2, i-1} <= duplicates)):
+            duplicates.add(i)
+    return [row for i, row in enumerate(recent) if i not in duplicates][-limit:]

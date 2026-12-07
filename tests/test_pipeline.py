@@ -177,3 +177,31 @@ def test_viewport_revisit_skips_clipped_history_and_translates_only_unseen_lines
         assert initial in [row["src"] for row in batches[-1]]
     finally:
         pipeline.stop()
+
+
+def test_replayed_view_with_reference_digits_does_not_call_translation_again(qapp, fake_api, monkeypatch):
+    import demo.fake_api as service
+
+    cfg = _cfg(fake_api)
+    pipeline = Pipeline(cfg)
+    pipeline._paused = False
+    monkeypatch.setattr(pipeline, "_recognize", lambda lines, *_: lines)
+    requests = []
+
+    def reply(source):
+        requests.append(source)
+        if "[[TT:1]]" in source:
+            return "[[TT:1]]\nReasoning title\n[[TT:2]]\nReasoning score"
+        return "Translation"
+
+    monkeypatch.setattr(service, "translate_block", reply)
+    title = "# Reasoning: Example model edges ahead"
+    score = "The model scored 93.8 in the reasoning tests."
+    try:
+        pipeline._process(pipeline._generation, [title, "\n" + score], None)
+        assert pipeline.buffer.rows[0]["cards"]
+        pipeline._process(pipeline._generation, ["10", title, score + " 7"], None)
+        assert len(requests) == pipeline._translator.request_count == 1
+        assert pipeline._last_lines == [title, "\n" + score]
+    finally:
+        pipeline.stop()
